@@ -33,6 +33,7 @@ services:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin1234}
       GF_USERS_DEFAULT_THEME: dark
+      GF_USERS_DEFAULT_LANGUAGE: ko-KR
       TZ: Asia/Seoul
 
       # 웹(iframe) 및 모바일(WebView) 임베딩 허용 (로컬 실습용)

@@ -39,13 +39,11 @@ docker compose ps
 * **PostgreSQL**: `localhost:5432` (DB: `jeonju_iot`, User: `jeonju_admin`, PW: `jeonju_pass1234`)
 * **Grafana**: http://localhost:3000 (ID: `admin`, PW: `admin1234`)
 
-### 2. Python 가상환경 생성 및 패키지 설치
+### 2. Python 가상환경 생성 및 패키지 설치 (`uv` 사용)
 
 ```powershell
-cd data-pipeline
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+# 프로젝트 루트(C:\projects\DB-Graph)에서 바로 실행 가능
+uv sync --project data-pipeline
 ```
 
 ### 3. 데이터 준비 (둘 중 하나 선택)
@@ -55,29 +53,29 @@ pip install -r requirements.txt
   * 상단 3줄 메타데이터 자동 파싱 + 풍속 `km/h → m/s` 자동 변환까지 처리됩니다.
   ```powershell
   # (선택) DB 저장 전 파싱·단위 변환 결과만 미리 검증
-  python import_excel_to_db.py --dry-run
+  uv run --project data-pipeline python data-pipeline\import_excel_to_db.py --dry-run
 
   # PostgreSQL에 적재
-  python import_excel_to_db.py
+  uv run --project data-pipeline python data-pipeline\import_excel_to_db.py
   ```
 
 * **방법 B — 전주 3개 지점(완산구·덕진구·혁신도시) 통합 Excel 수집 후 적재**
   ```powershell
   # 기본: 최근 반년(180일)치 전주 3개 지점 데이터 수집 (~13,000행)
-  python fetch_jeonju_data.py
-  python import_excel_to_db.py --file ../data/jeonju_sensor_data.xlsx
+  uv run --project data-pipeline python data-pipeline\fetch_jeonju_data.py
+  uv run --project data-pipeline python data-pipeline\import_excel_to_db.py --file data\jeonju_sensor_data.xlsx
   ```
 
-### 5. Grafana에서 그래프 확인
+### 4. Grafana에서 그래프 확인
 1. 브라우저에서 http://localhost:3000 접속
-2. 좌측 메뉴 **Dashboards** → **Jeonju Sensor Overview** 대시보드 클릭
-3. 우측 상단 시간 범위를 적재한 데이터 기간(예: `Last 30 days`)으로 설정해 온도·습도·강수량·풍속 그래프 확인
+2. 좌측 메뉴 **Dashboards** → **Jeonju Monitoring** → **Jeonju Sensor Overview** 대시보드 클릭
+3. 2025년 상반기 전주 온도·습도·강수량·풍속·기압 그래프 확인
 
-### 6. (실전 시나리오) 실시간 센서 시뮬레이터 실행
+### 5. (실전 시나리오) 실시간 센서 시뮬레이터 실행
 
 ```powershell
 # 5초마다 전주 3개 지점의 실시간 측정값과 이상치 경보 생성
-python simulate_realtime.py --interval 5
+uv run --project data-pipeline python data-pipeline\simulate_realtime.py --interval 5
 ```
 
 ---

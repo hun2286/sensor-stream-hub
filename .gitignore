@@ -19,9 +19,10 @@ npm-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Generated datasets & uploaded media files
+# Generated datasets, local docs & uploaded media files
 data/**/*.xlsx
 data/**/*.csv
+docs/
 backend/uploads/*
 !backend/uploads/.gitkeep
 
