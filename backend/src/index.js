@@ -458,10 +458,25 @@ app.post("/api/readings", async (req, res) => {
   }
 });
 
-// 7. 현장 이미지·비디오 목록 조회
+// 7. 현장 이미지·비디오 목록 조회 (페이지네이션 + 도시/유형/기간/제목 검색 지원)
 app.get("/api/media", async (req, res) => {
   try {
-    const { sensorId = "ALL", type = "ALL" } = req.query;
+    const {
+      sensorId = "ALL",
+      type = "ALL",
+      from = "",
+      to = "",
+      q = "",
+      sort = "desc",
+      page = "1",
+      pageSize = "12",
+    } = req.query;
+
+    const pageNum = Math.max(1, Number.parseInt(page, 10) || 1);
+    const sizeNum = Math.min(60, Math.max(4, Number.parseInt(pageSize, 10) || 12));
+    const offset = (pageNum - 1) * sizeNum;
+    const orderDir = sort === "asc" ? "ASC" : "DESC";
+
     const conditions = [];
     const params = [];
 
@@ -473,9 +488,28 @@ app.get("/api/media", async (req, res) => {
       params.push(type);
       conditions.push(`m.media_type = $${params.length}`);
     }
+    if (from) {
+      params.push(from);
+      conditions.push(`m.captured_at >= $${params.length}::timestamptz`);
+    }
+    if (to) {
+      params.push(to);
+      conditions.push(`m.captured_at <= $${params.length}::timestamptz`);
+    }
+    if (q && String(q).trim()) {
+      params.push(`%${String(q).trim()}%`);
+      conditions.push(`m.title ILIKE $${params.length}`);
+    }
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
+    const countResult = await pool.query(
+      `SELECT COUNT(*)::int AS total FROM media_assets m ${whereSql};`,
+      params
+    );
+    const total = countResult.rows[0].total;
+
+    const dataParams = [...params, sizeNum, offset];
     const { rows } = await pool.query(
       `SELECT
          m.id,
@@ -484,18 +518,25 @@ app.get("/api/media", async (req, res) => {
          m.media_type,
          m.title,
          m.file_url,
+         m.thumbnail_url,
          m.captured_at,
          m.file_size_bytes,
          m.metadata
        FROM media_assets m
        JOIN sensors s ON s.sensor_id = m.sensor_id
        ${whereSql}
-       ORDER BY m.captured_at DESC
-       LIMIT 100;`,
-      params
+       ORDER BY m.captured_at ${orderDir}, m.id ${orderDir}
+       LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length};`,
+      dataParams
     );
 
-    res.json({ media: rows });
+    res.json({
+      page: pageNum,
+      pageSize: sizeNum,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / sizeNum)),
+      media: rows,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

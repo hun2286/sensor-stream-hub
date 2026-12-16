@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #0b1120;
   --panel: #111827;
   --panel-alt: #162033;
@@ -83,6 +84,15 @@ body {
   border-radius: 8px;
   padding: 7px 10px;
   font-size: 0.85rem;
+}
+
+.date-input {
+  cursor: pointer;
+}
+
+.date-input::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.95;
 }
 
 .text-input {

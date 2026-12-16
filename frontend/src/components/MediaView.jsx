@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Film, Image as ImageIcon, Trash2, Upload } from "lucide-react";
+import {
+  ArrowDownUp,
+  ChevronLeft,
+  ChevronRight,
+  Film,
+  Image as ImageIcon,
+  RotateCcw,
+  Search,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { api, formatKst } from "../api.js";
 
 function formatSize(bytes) {
@@ -9,33 +19,114 @@ function formatSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function MediaView({ sensors, sensorId, refreshKey }) {
-  const [items, setItems] = useState([]);
+function dateInputToKstIso(val, isEnd = false) {
+  if (!val) return "";
+  return `${val}T${isEnd ? "23:59:59" : "00:00:00"}+09:00`;
+}
+
+function openDatePicker(e) {
+  try {
+    e.currentTarget.showPicker?.();
+  } catch {
+    // 브라우저가 showPicker를 지원하지 않는 경우 기본 동작 유지
+  }
+}
+
+export default function MediaView({ sensors = [], sensorId, refreshKey }) {
+  const [data, setData] = useState({ media: [], total: 0, totalPages: 1 });
   const [typeFilter, setTypeFilter] = useState("ALL");
+  const [sort, setSort] = useState("desc");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
+
+  // 갤러리 필터 입력 상태 (기본 기간은 비워두어 방금 올린 최신 미디어도 항상 표시)
+  const [draftSensorId, setDraftSensorId] = useState(sensorId);
+  const [draftFrom, setDraftFrom] = useState("");
+  const [draftTo, setDraftTo] = useState("");
+  const [draftQuery, setDraftQuery] = useState("");
+
+  const [applied, setApplied] = useState({
+    sensorId,
+    from: "",
+    to: "",
+    q: "",
+  });
+
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [uploadSensorId, setUploadSensorId] = useState("KR-JEONJU-01");
   const [title, setTitle] = useState("");
   const [previewImg, setPreviewImg] = useState(null);
+  const [localRefresh, setLocalRefresh] = useState(0);
   const fileInputRef = useRef(null);
 
-  async function loadMedia() {
-    setLoading(true);
-    setError("");
-    try {
-      const res = await api.mediaList({ sensorId, type: typeFilter });
-      setItems(res.media || []);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
+  // 상단 글로벌 도시 선택 변경 시 동기화
+  useEffect(() => {
+    setDraftSensorId(sensorId);
+    setApplied((prev) => ({ ...prev, sensorId }));
+    setPage(1);
+  }, [sensorId]);
 
   useEffect(() => {
-    loadMedia();
-  }, [sensorId, typeFilter, refreshKey]);
+    setPage(1);
+  }, [typeFilter, sort, pageSize]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    api
+      .mediaList({
+        sensorId: applied.sensorId,
+        type: typeFilter,
+        from: applied.from,
+        to: applied.to,
+        q: applied.q,
+        sort,
+        page,
+        pageSize,
+      })
+      .then((res) => {
+        if (active) {
+          setData({
+            media: res.media || [],
+            total: res.total ?? (res.media || []).length,
+            totalPages: res.totalPages ?? 1,
+          });
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [applied, typeFilter, sort, page, pageSize, refreshKey, localRefresh]);
+
+  function handleApplyFilter(e) {
+    e.preventDefault();
+    setPage(1);
+    setApplied({
+      sensorId: draftSensorId,
+      from: dateInputToKstIso(draftFrom, false),
+      to: dateInputToKstIso(draftTo, true),
+      q: draftQuery.trim(),
+    });
+  }
+
+  function handleResetFilter() {
+    setDraftSensorId(sensorId);
+    setDraftFrom("");
+    setDraftTo("");
+    setDraftQuery("");
+    setPage(1);
+    setApplied({ sensorId, from: "", to: "", q: "" });
+  }
 
   async function handleUpload(e) {
     e.preventDefault();
@@ -56,7 +147,8 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
       await api.uploadMedia(formData);
       setTitle("");
       if (fileInputRef.current) fileInputRef.current.value = "";
-      await loadMedia();
+      setPage(1);
+      setLocalRefresh((n) => n + 1);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -68,7 +160,7 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
     if (!window.confirm("이 미디어를 삭제하시겠습니까?")) return;
     try {
       await api.deleteMedia(id);
-      setItems((prev) => prev.filter((item) => item.id !== id));
+      setLocalRefresh((n) => n + 1);
     } catch (err) {
       setError(err.message);
     }
@@ -90,6 +182,7 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
             <img
               src={item.file_url}
               alt={item.title}
+              loading="lazy"
               className="media-img"
               onClick={() => setPreviewImg(item)}
               onError={(e) => {
@@ -125,6 +218,7 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
     );
   }
 
+  const items = data.media;
   const videoItems = items.filter((item) => item.media_type === "video");
   const imageItems = items.filter((item) => item.media_type === "image");
 
@@ -153,7 +247,7 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
           <input
             type="text"
             className="text-input"
-            placeholder="제목 입력 (예: 완산구 현장 CCTV 스냅샷)"
+            placeholder="제목 입력 (예: 전주시 현장 CCTV 스냅샷)"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
@@ -175,28 +269,113 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
 
       <section className="panel-card">
         <div className="table-toolbar">
-          <h3>현장 미디어 갤러리 ({items.length}건)</h3>
-          <div className="segmented">
-            {[
-              { key: "ALL", label: "전체" },
-              { key: "video", label: "비디오" },
-              { key: "image", label: "사진" },
-            ].map((opt) => (
-              <button
-                key={opt.key}
-                className={typeFilter === opt.key ? "seg-btn active" : "seg-btn"}
-                onClick={() => setTypeFilter(opt.key)}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div>
+            <h3>현장 미디어 갤러리</h3>
+            <span className="muted">
+              총 <strong>{data.total.toLocaleString()}</strong>건 (페이지 {page} / {data.totalPages})
+            </span>
+          </div>
+
+          <div className="toolbar-actions">
+            <button
+              className="btn-secondary"
+              onClick={() => setSort((s) => (s === "desc" ? "asc" : "desc"))}
+            >
+              <ArrowDownUp size={14} /> {sort === "desc" ? "최신순" : "과거순"}
+            </button>
+
+            <select
+              className="select-input"
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+            >
+              <option value={8}>8개씩 보기</option>
+              <option value={12}>12개씩 보기</option>
+              <option value={24}>24개씩 보기</option>
+            </select>
+
+            <div className="segmented">
+              {[
+                { key: "ALL", label: "전체" },
+                { key: "video", label: "비디오" },
+                { key: "image", label: "사진" },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  className={typeFilter === opt.key ? "seg-btn active" : "seg-btn"}
+                  onClick={() => setTypeFilter(opt.key)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
+
+        <form className="range-filter-bar" onSubmit={handleApplyFilter}>
+          <div className="range-group">
+            <label className="range-label">관측 도시</label>
+            <select
+              className="select-input"
+              value={draftSensorId}
+              onChange={(e) => setDraftSensorId(e.target.value)}
+            >
+              <option value="ALL">전체 도시</option>
+              {sensors.map((s) => (
+                <option key={s.sensor_id} value={s.sensor_id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="range-group">
+            <label className="range-label">촬영 날짜</label>
+            <input
+              type="date"
+              className="date-input"
+              value={draftFrom}
+              onClick={openDatePicker}
+              onChange={(e) => setDraftFrom(e.target.value)}
+              aria-label="미디어 시작 날짜"
+            />
+            <span className="muted">~</span>
+            <input
+              type="date"
+              className="date-input"
+              value={draftTo}
+              onClick={openDatePicker}
+              onChange={(e) => setDraftTo(e.target.value)}
+              aria-label="미디어 종료 날짜"
+            />
+          </div>
+
+          <div className="range-group">
+            <label className="range-label">제목 검색</label>
+            <input
+              type="text"
+              className="text-input"
+              style={{ minWidth: 160 }}
+              placeholder="키워드 (예: 타임랩스, 서울)"
+              value={draftQuery}
+              onChange={(e) => setDraftQuery(e.target.value)}
+            />
+          </div>
+
+          <div className="range-actions">
+            <button type="submit" className="btn-primary">
+              <Search size={14} /> 조회
+            </button>
+            <button type="button" className="btn-secondary" onClick={handleResetFilter}>
+              <RotateCcw size={14} /> 초기화
+            </button>
+          </div>
+        </form>
 
         {loading ? (
           <div className="empty-box">미디어 목록을 불러오는 중...</div>
         ) : items.length === 0 ? (
-          <div className="empty-box">등록된 현장 사진·비디오가 없습니다. 위에서 파일을 올려보세요!</div>
+          <div className="empty-box">조건에 맞는 현장 사진·비디오가 없습니다.</div>
         ) : typeFilter === "ALL" ? (
           <div className="media-sections">
             {videoItems.length > 0 && (
@@ -222,6 +401,26 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
         ) : (
           <div className="media-grid">{items.map(renderCard)}</div>
         )}
+
+        <div className="pagination">
+          <button
+            className="btn-secondary"
+            disabled={page <= 1 || loading}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            <ChevronLeft size={15} /> 이전
+          </button>
+          <span className="muted">
+            {page} / {data.totalPages} 페이지 (총 {data.total.toLocaleString()}건)
+          </span>
+          <button
+            className="btn-secondary"
+            disabled={page >= data.totalPages || loading}
+            onClick={() => setPage((p) => Math.min(data.totalPages, p + 1))}
+          >
+            다음 <ChevronRight size={15} />
+          </button>
+        </div>
       </section>
 
       {previewImg && (
