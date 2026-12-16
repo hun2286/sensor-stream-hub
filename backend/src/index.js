@@ -1,11 +1,16 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import cors from "cors";
 import dotenv from "dotenv";
 import express from "express";
+import ffmpegPath from "ffmpeg-static";
 import multer from "multer";
 import { pool } from "./db.js";
+
+const execFileAsync = promisify(execFile);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..", "..");
@@ -23,8 +28,51 @@ app.use(express.json({ limit: "10mb" }));
 // 업로드된 이미지·비디오 정적 제공 (Express 기본 HTTP Range 스트리밍 지원)
 app.use("/uploads", express.static(UPLOADS_DIR));
 
-// Multer 파일 업로드 설정 (이미지/비디오)
+// Multer 파일 업로드 설정 (이미지/비디오, .ogv/.mov/.avi/.mkv 포함)
 const ALLOWED_MIME_PREFIXES = ["image/", "video/"];
+const VIDEO_EXTENSIONS = new Set([".mp4", ".webm", ".ogv", ".ogg", ".mov", ".avi", ".mkv", ".wmv", ".m4v"]);
+const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]);
+
+function isVideoFile(file) {
+  const ext = path.extname(file.originalname).toLowerCase();
+  return file.mimetype.startsWith("video/") || VIDEO_EXTENSIONS.has(ext);
+}
+
+function isImageFile(file) {
+  const ext = path.extname(file.originalname).toLowerCase();
+  return file.mimetype.startsWith("image/") || IMAGE_EXTENSIONS.has(ext);
+}
+
+async function transcodeToMp4(inputPath, outputPath) {
+  if (!ffmpegPath) {
+    throw new Error("ffmpeg 실행 파일을 찾을 수 없습니다.");
+  }
+  await execFileAsync(
+    ffmpegPath,
+    [
+      "-y",
+      "-i",
+      inputPath,
+      "-vf",
+      "scale='min(1280,iw)':-2",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "23",
+      "-movflags",
+      "+faststart",
+      "-c:a",
+      "aac",
+      outputPath,
+    ],
+    { timeout: 120000 }
+  );
+}
+
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
@@ -38,7 +86,11 @@ const upload = multer({
   storage,
   limits: { fileSize: 100 * 1024 * 1024 }, // 최대 100MB
   fileFilter: (_req, file, cb) => {
-    if (ALLOWED_MIME_PREFIXES.some((prefix) => file.mimetype.startsWith(prefix))) {
+    if (
+      ALLOWED_MIME_PREFIXES.some((prefix) => file.mimetype.startsWith(prefix)) ||
+      isVideoFile(file) ||
+      isImageFile(file)
+    ) {
       cb(null, true);
     } else {
       cb(new Error("이미지 또는 비디오 파일만 업로드할 수 있습니다."));
@@ -449,7 +501,7 @@ app.get("/api/media", async (req, res) => {
   }
 });
 
-// 8. 현장 이미지·비디오 파일 업로드
+// 8. 현장 이미지·비디오 파일 업로드 (비표준 영상 자동 H.264 MP4 변환)
 app.post("/api/media", upload.single("file"), async (req, res) => {
   try {
     if (!req.file) {
@@ -460,11 +512,38 @@ app.post("/api/media", upload.single("file"), async (req, res) => {
     const decodedOriginalName = Buffer.from(req.file.originalname, "latin1").toString("utf8");
     const sensorId = req.body.sensor_id || "KR-JEONJU-01";
     const title = (req.body.title || decodedOriginalName).trim();
-    const mediaType = req.file.mimetype.startsWith("video/") ? "video" : "image";
-    const fileUrl = `/uploads/${req.file.filename}`;
+    const mediaType = isVideoFile(req.file) ? "video" : "image";
+
+    let finalFilename = req.file.filename;
+    let finalSize = req.file.size;
+    let finalMime = req.file.mimetype;
+    let converted = false;
+
+    const ext = path.extname(req.file.filename).toLowerCase();
+    // .mp4가 아닌 영상(.ogv, .mov, .avi, .mkv, .webm 등)은 모든 브라우저/모바일 호환 MP4로 자동 변환
+    if (mediaType === "video" && ext !== ".mp4") {
+      const inputPath = path.join(UPLOADS_DIR, req.file.filename);
+      const mp4Name = `${path.parse(req.file.filename).name}.mp4`;
+      const outputPath = path.join(UPLOADS_DIR, mp4Name);
+
+      try {
+        await transcodeToMp4(inputPath, outputPath);
+        if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
+        finalFilename = mp4Name;
+        finalSize = fs.statSync(outputPath).size;
+        finalMime = "video/mp4";
+        converted = true;
+      } catch (convErr) {
+        if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+        throw new Error(`영상 MP4 자동 변환 실패: ${convErr.message}`);
+      }
+    }
+
+    const fileUrl = `/uploads/${finalFilename}`;
     const metadata = {
       originalName: decodedOriginalName,
-      mimeType: req.file.mimetype,
+      mimeType: finalMime,
+      ...(converted ? { autoConvertedFrom: ext.replace(".", "") } : {}),
     };
 
     const { rows } = await pool.query(
@@ -473,10 +552,10 @@ app.post("/api/media", upload.single("file"), async (req, res) => {
        )
        VALUES ($1, $2, $3, $4, $5, $6::jsonb)
        RETURNING *;`,
-      [sensorId, mediaType, title, fileUrl, req.file.size, JSON.stringify(metadata)]
+      [sensorId, mediaType, title, fileUrl, finalSize, JSON.stringify(metadata)]
     );
 
-    res.status(201).json({ ok: true, item: rows[0] });
+    res.status(201).json({ ok: true, converted, item: rows[0] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

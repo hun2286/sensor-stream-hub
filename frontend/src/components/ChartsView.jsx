@@ -103,7 +103,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
       legend: { top: 0, textStyle: { color: "#cbd5e1" } },
-      grid: { left: 52, right: 54, top: 38, bottom: 52 },
+      grid: { left: 14, right: 16, top: 40, bottom: 52, containLabel: true },
       xAxis: {
         type: "category",
         data: grouped.labels,
@@ -164,7 +164,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
       legend: { top: 0, textStyle: { color: "#cbd5e1" } },
-      grid: { left: 52, right: 24, top: 38, bottom: 52 },
+      grid: { left: 14, right: 18, top: 38, bottom: 52, containLabel: true },
       xAxis: {
         type: "category",
         data: grouped.labels,
@@ -198,7 +198,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
       legend: { top: 0, textStyle: { color: "#cbd5e1" } },
-      grid: { left: 52, right: 24, top: 38, bottom: 52 },
+      grid: { left: 14, right: 18, top: 38, bottom: 52, containLabel: true },
       xAxis: {
         type: "category",
         data: grouped.labels,
@@ -232,7 +232,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
       legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
-      grid: { left: 50, right: 20, top: isMultiCity ? 34 : 20, bottom: 52 },
+      grid: { left: 14, right: 16, top: isMultiCity ? 36 : 20, bottom: 52, containLabel: true },
       xAxis: {
         type: "category",
         data: grouped.labels,
@@ -241,19 +241,21 @@ export default function ChartsView({ readings, bucket, loading }) {
       },
       yAxis: {
         type: "value",
+        min: 0,
+        minInterval: 1,
         axisLabel: { color: "#94a3b8", formatter: "{value} mm" },
         splitLine: { lineStyle: { color: "#1e293b" } },
       },
       dataZoom: COMMON_DATA_ZOOM,
       series: grouped.sensors.map((s) => ({
-        name: isMultiCity ? s.name : "강수량 (mm)",
+        name: isMultiCity ? s.name : bucket === "day" ? "일 강수량 (mm)" : "시간당 강수량 (mm)",
         type: "bar",
         emphasis: { focus: "series" },
         itemStyle: { color: isMultiCity ? s.color : "#60a5fa", borderRadius: [2, 2, 0, 0] },
         data: grouped.extractMetric(s.id, "precipitation_mm"),
       })),
     }),
-    [grouped, isMultiCity]
+    [grouped, isMultiCity, bucket]
   );
 
   const windOption = useMemo(
@@ -261,7 +263,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
       legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
-      grid: { left: 50, right: 20, top: isMultiCity ? 34 : 20, bottom: 52 },
+      grid: { left: 14, right: 16, top: isMultiCity ? 36 : 20, bottom: 52, containLabel: true },
       xAxis: {
         type: "category",
         data: grouped.labels,
@@ -270,6 +272,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       },
       yAxis: {
         type: "value",
+        min: 0,
         axisLabel: { color: "#94a3b8", formatter: "{value} m/s" },
         splitLine: { lineStyle: { color: "#1e293b" } },
       },
@@ -305,7 +308,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
       legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
-      grid: { left: 60, right: 20, top: isMultiCity ? 34 : 20, bottom: 52 },
+      grid: { left: 14, right: 16, top: isMultiCity ? 36 : 20, bottom: 52, containLabel: true },
       xAxis: {
         type: "category",
         data: grouped.labels,
@@ -385,7 +388,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       <div className="charts-grid-3">
         <section className="panel-card">
           <div className="panel-header">
-            <h3>강수량 (mm)</h3>
+            <h3>{bucket === "day" ? "강수량 (일별 합계, mm)" : "강수량 (시간당, mm/h)"}</h3>
           </div>
           <EChartBox option={precipOption} height={280} resetSignal={resetSignal} />
         </section>

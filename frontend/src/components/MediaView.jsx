@@ -74,12 +74,65 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
     }
   }
 
+  function renderCard(item) {
+    return (
+      <article key={item.id} className="media-card">
+        <div className="media-preview">
+          {item.media_type === "video" ? (
+            <video
+              src={item.file_url}
+              controls
+              playsInline
+              preload="metadata"
+              className="media-video"
+            />
+          ) : (
+            <img
+              src={item.file_url}
+              alt={item.title}
+              className="media-img"
+              onClick={() => setPreviewImg(item)}
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
+            />
+          )}
+        </div>
+
+        <div className="media-meta">
+          <div className="media-title-row">
+            <span className={`media-badge ${item.media_type}`}>
+              {item.media_type === "video" ? <Film size={12} /> : <ImageIcon size={12} />}
+              {item.media_type === "video" ? "비디오" : "사진"}
+            </span>
+            <button
+              className="icon-btn danger"
+              title="삭제"
+              onClick={() => handleDelete(item.id)}
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+          <h4 title={item.title}>{item.title}</h4>
+          <div className="media-footer">
+            <p className="muted">
+              {item.sensor_name} · {formatSize(item.file_size_bytes)}
+            </p>
+            <p className="muted">{formatKst(item.captured_at)}</p>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  const videoItems = items.filter((item) => item.media_type === "video");
+  const imageItems = items.filter((item) => item.media_type === "image");
+
   return (
     <div className="charts-stack">
       <section className="panel-card">
         <div className="panel-header">
           <h3>현장 사진 · 비디오 업로드</h3>
-          <span className="muted">파일은 서버 스토리지(uploads/)에 저장되고 DB에는 URL·메타데이터만 기록됩니다.</span>
         </div>
 
         <form className="upload-form" onSubmit={handleUpload}>
@@ -108,12 +161,12 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*,video/*"
+            accept="image/*,video/*,.ogv,.mkv,.mov,.avi"
             className="file-input"
           />
 
           <button type="submit" className="btn-primary" disabled={uploading}>
-            <Upload size={15} /> {uploading ? "업로드 중..." : "업로드"}
+            <Upload size={15} /> {uploading ? "업로드·변환 중..." : "업로드"}
           </button>
         </form>
 
@@ -126,8 +179,8 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
           <div className="segmented">
             {[
               { key: "ALL", label: "전체" },
-              { key: "image", label: "사진" },
               { key: "video", label: "비디오" },
+              { key: "image", label: "사진" },
             ].map((opt) => (
               <button
                 key={opt.key}
@@ -144,55 +197,30 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
           <div className="empty-box">미디어 목록을 불러오는 중...</div>
         ) : items.length === 0 ? (
           <div className="empty-box">등록된 현장 사진·비디오가 없습니다. 위에서 파일을 올려보세요!</div>
-        ) : (
-          <div className="media-grid">
-            {items.map((item) => (
-              <article key={item.id} className="media-card">
-                <div className="media-preview">
-                  {item.media_type === "video" ? (
-                    <video
-                      src={item.file_url}
-                      controls
-                      playsInline
-                      preload="metadata"
-                      className="media-video"
-                    />
-                  ) : (
-                    <img
-                      src={item.file_url}
-                      alt={item.title}
-                      className="media-img"
-                      onClick={() => setPreviewImg(item)}
-                      onError={(e) => {
-                        e.currentTarget.style.display = "none";
-                      }}
-                    />
-                  )}
+        ) : typeFilter === "ALL" ? (
+          <div className="media-sections">
+            {videoItems.length > 0 && (
+              <div className="media-section">
+                <div className="media-section-header">
+                  <Film size={16} className="c-purple" />
+                  <h4>현장 비디오 ({videoItems.length}건)</h4>
                 </div>
+                <div className="media-grid">{videoItems.map(renderCard)}</div>
+              </div>
+            )}
 
-                <div className="media-meta">
-                  <div className="media-title-row">
-                    <span className={`media-badge ${item.media_type}`}>
-                      {item.media_type === "video" ? <Film size={12} /> : <ImageIcon size={12} />}
-                      {item.media_type === "video" ? "비디오" : "사진"}
-                    </span>
-                    <button
-                      className="icon-btn danger"
-                      title="삭제"
-                      onClick={() => handleDelete(item.id)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                  <h4>{item.title}</h4>
-                  <p className="muted">
-                    {item.sensor_name} · {formatSize(item.file_size_bytes)}
-                  </p>
-                  <p className="muted">{formatKst(item.captured_at)}</p>
+            {imageItems.length > 0 && (
+              <div className="media-section">
+                <div className="media-section-header">
+                  <ImageIcon size={16} className="c-sky" />
+                  <h4>현장 사진 ({imageItems.length}건)</h4>
                 </div>
-              </article>
-            ))}
+                <div className="media-grid">{imageItems.map(renderCard)}</div>
+              </div>
+            )}
           </div>
+        ) : (
+          <div className="media-grid">{items.map(renderCard)}</div>
         )}
       </section>
 
