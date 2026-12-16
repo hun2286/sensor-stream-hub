@@ -77,18 +77,17 @@ CREATE INDEX IF NOT EXISTS idx_alert_events_time
     ON alert_events (triggered_at DESC);
 
 -- ============================================================================
--- 초기 시드 데이터: 전주시 3개 주요 관측 지점
+-- 초기 시드 데이터: 서울 · 전주 · 광주 3개 대표 도시 관측 지점
 -- ============================================================================
 INSERT INTO sensors (sensor_id, name, district, latitude, longitude, elevation_m, timezone, description)
 VALUES
-    ('JJ-WANSAN-01', '전주 완산구 (한옥마을)', '완산구', 35.817223, 127.16129, 44.0, 'Asia/Seoul', '전주 한옥마을 인근 도심 기상·환경 관측 지점'),
-    ('JJ-DEOKJIN-01', '전주 덕진구 (덕진공원)', '덕진구', 35.8468, 127.1294, 36.0, 'Asia/Seoul', '전북대·덕진공원 인근 기상·환경 관측 지점'),
-    ('JJ-INNOVATION-01', '전주 혁신도시 (만성·중동)', '덕진구/완주경계', 35.8342, 127.0660, 42.0, 'Asia/Seoul', '전주 혁신도시 외곽 기상·환경 관측 지점')
+    ('KR-SEOUL-01', '서울시', '서울특별시', 37.5665, 126.9780, 38.0, 'Asia/Seoul', '서울특별시 대표 기상 관측 지점 (Open-Meteo)'),
+    ('KR-JEONJU-01', '전주시', '전북특별자치도', 35.8242, 127.1480, 44.0, 'Asia/Seoul', '전주시 대표 기상 관측 지점 (Open-Meteo)'),
+    ('KR-GWANGJU-01', '광주시', '광주광역시', 35.1595, 126.8526, 52.0, 'Asia/Seoul', '광주광역시 대표 기상 관측 지점 (Open-Meteo)')
 ON CONFLICT (sensor_id) DO NOTHING;
 
--- 초기 확인용 샘플 미디어 메타데이터 (3단계에서 실제 업로드 파일로 대체/확장)
+-- 초기 확인용 샘플 미디어 메타데이터 (웹/모바일에서 실제 업로드로 추가·삭제 가능)
 INSERT INTO media_assets (sensor_id, media_type, title, file_url, captured_at, metadata)
 VALUES
-    ('JJ-WANSAN-01', 'image', '완산구 한옥마을 현장 스냅샷 (샘플)', '/uploads/sample_wansan.jpg', NOW() - INTERVAL '1 hour', '{"camera": "CAM-01", "resolution": "1920x1080"}'::jsonb),
-    ('JJ-DEOKJIN-01', 'video', '덕진공원 기상 타임랩스 (샘플)', '/uploads/sample_deokjin.mp4', NOW() - INTERVAL '30 minutes', '{"camera": "CAM-02", "duration_sec": 15}'::jsonb)
+    ('KR-JEONJU-01', 'image', '전주시 현장 스냅샷 (샘플)', '/uploads/sample_jeonju.jpg', NOW() - INTERVAL '1 hour', '{"camera": "CAM-JJ-01"}'::jsonb)
 ON CONFLICT DO NOTHING;

@@ -256,6 +256,9 @@ def upsert_readings(
 
 
 def resolve_default_file() -> Path:
+    cities_xlsx = ROOT_DIR / "data" / "korea_3cities_2025.xlsx"
+    if cities_xlsx.exists():
+        return cities_xlsx
     raw_csv = ROOT_DIR / "data" / "raw" / "open-meteo-35.82N127.16E44m.csv"
     if raw_csv.exists():
         return raw_csv

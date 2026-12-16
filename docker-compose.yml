@@ -19,37 +19,5 @@ services:
       timeout: 5s
       retries: 10
 
-  grafana:
-    image: grafana/grafana:latest
-    container_name: dbgraph-grafana
-    restart: unless-stopped
-    depends_on:
-      timescaledb:
-        condition: service_healthy
-    ports:
-      - "${GRAFANA_PORT:-3000}:3000"
-    environment:
-      # Grafana 로그인 및 기본 설정
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin1234}
-      GF_USERS_DEFAULT_THEME: dark
-      GF_USERS_DEFAULT_LANGUAGE: ko-KR
-      TZ: Asia/Seoul
-
-      # 웹(iframe) 및 모바일(WebView) 임베딩 허용 (로컬 실습용)
-      GF_SECURITY_ALLOW_EMBEDDING: "true"
-      GF_SECURITY_COOKIE_SAMESITE: lax
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-
-      # Grafana Provisioning에서 참조할 DB 환경변수
-      POSTGRES_DB: ${POSTGRES_DB:-jeonju_iot}
-      POSTGRES_USER: ${POSTGRES_USER:-jeonju_admin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jeonju_pass1234}
-    volumes:
-      - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-
 volumes:
   pg_data:
-  grafana_data:

@@ -1,0 +1,402 @@
+import React, { useMemo, useState } from "react";
+import { RotateCcw } from "lucide-react";
+import EChartBox from "./EChartBox.jsx";
+
+const CITY_COLORS = {
+  "KR-SEOUL-01": "#38bdf8",
+  "KR-JEONJU-01": "#34d399",
+  "KR-GWANGJU-01": "#fb923c",
+};
+
+const FALLBACK_COLORS = ["#38bdf8", "#34d399", "#fb923c", "#c084fc", "#facc15"];
+
+function formatLabel(raw, bucket) {
+  if (!raw) return "";
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw).slice(0, 16);
+  const pad = (n) => String(n).padStart(2, "0");
+  const kst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+  const mm = pad(kst.getUTCMonth() + 1);
+  const dd = pad(kst.getUTCDate());
+  if (bucket === "day") {
+    return `${kst.getUTCFullYear()}-${mm}-${dd}`;
+  }
+  const hh = pad(kst.getUTCHours());
+  return `${mm}/${dd} ${hh}:00`;
+}
+
+const COMMON_TOOLTIP = {
+  trigger: "axis",
+  backgroundColor: "rgba(15, 23, 42, 0.94)",
+  borderColor: "#334155",
+  textStyle: { color: "#f1f5f9", fontSize: 12 },
+  axisPointer: { type: "cross", label: { backgroundColor: "#1e293b" } },
+};
+
+const COMMON_DATA_ZOOM = [
+  {
+    type: "inside",
+    zoomOnMouseWheel: true,
+    moveOnMouseMove: true,
+    moveOnMouseWheel: false,
+    preventDefaultMouseMove: false,
+  },
+  {
+    type: "slider",
+    height: 22,
+    bottom: 6,
+    borderColor: "#334155",
+    backgroundColor: "#0f172a",
+    fillerColor: "rgba(56, 189, 248, 0.22)",
+    handleStyle: { color: "#38bdf8", borderColor: "#38bdf8" },
+    textStyle: { color: "#94a3b8", fontSize: 11 },
+  },
+];
+
+export default function ChartsView({ readings, bucket, loading }) {
+  const [resetSignal, setResetSignal] = useState(0);
+
+  const grouped = useMemo(() => {
+    const timeKeySet = new Set();
+    const sensorMeta = new Map();
+    const bySensorTime = new Map();
+
+    for (const r of readings) {
+      const rawTime = r.recorded_at || r.time_kst;
+      const label = formatLabel(rawTime, bucket);
+      timeKeySet.add(label);
+
+      if (!sensorMeta.has(r.sensor_id)) {
+        sensorMeta.set(r.sensor_id, r.sensor_name || r.sensor_id);
+      }
+      if (!bySensorTime.has(r.sensor_id)) {
+        bySensorTime.set(r.sensor_id, new Map());
+      }
+      bySensorTime.get(r.sensor_id).set(label, r);
+    }
+
+    const labels = Array.from(timeKeySet);
+    const sensors = Array.from(sensorMeta.entries()).map(([id, name], idx) => ({
+      id,
+      name,
+      color: CITY_COLORS[id] || FALLBACK_COLORS[idx % FALLBACK_COLORS.length],
+    }));
+
+    function extractMetric(sensorId, field) {
+      const map = bySensorTime.get(sensorId);
+      return labels.map((lbl) => {
+        const row = map?.get(lbl);
+        return row ? row[field] : null;
+      });
+    }
+
+    return { labels, sensors, extractMetric };
+  }, [readings, bucket]);
+
+  const isMultiCity = grouped.sensors.length > 1;
+
+  // 단일 도시: 기온 + 상대습도 복합 차트
+  const singleTempHumOption = useMemo(() => {
+    if (isMultiCity || grouped.sensors.length === 0) return null;
+    const city = grouped.sensors[0];
+    return {
+      backgroundColor: "transparent",
+      tooltip: COMMON_TOOLTIP,
+      legend: { top: 0, textStyle: { color: "#cbd5e1" } },
+      grid: { left: 52, right: 54, top: 38, bottom: 52 },
+      xAxis: {
+        type: "category",
+        data: grouped.labels,
+        axisLabel: { color: "#94a3b8", fontSize: 11 },
+        axisLine: { lineStyle: { color: "#334155" } },
+      },
+      yAxis: [
+        {
+          type: "value",
+          name: "기온 (°C)",
+          nameTextStyle: { color: "#38bdf8", fontSize: 11 },
+          axisLabel: { color: "#94a3b8", formatter: "{value}°C" },
+          splitLine: { lineStyle: { color: "#1e293b" } },
+        },
+        {
+          type: "value",
+          name: "습도 (%)",
+          min: 0,
+          max: 100,
+          nameTextStyle: { color: "#34d399", fontSize: 11 },
+          axisLabel: { color: "#94a3b8", formatter: "{value}%" },
+          splitLine: { show: false },
+        },
+      ],
+      dataZoom: COMMON_DATA_ZOOM,
+      series: [
+        {
+          name: `${city.name} 기온 (°C)`,
+          type: "line",
+          yAxisIndex: 0,
+          sampling: "lttb",
+          data: grouped.extractMetric(city.id, "temperature_c"),
+          showSymbol: false,
+          smooth: true,
+          lineStyle: { width: 2, color: "#38bdf8" },
+          areaStyle: { color: "rgba(56, 189, 248, 0.16)" },
+        },
+        {
+          name: `${city.name} 상대습도 (%)`,
+          type: "line",
+          yAxisIndex: 1,
+          sampling: "lttb",
+          data: grouped.extractMetric(city.id, "humidity_pct"),
+          showSymbol: false,
+          smooth: true,
+          lineStyle: { width: 1.5, color: "#34d399" },
+        },
+      ],
+    };
+  }, [grouped, isMultiCity]);
+
+  // 다중 도시: 기온 비교 차트
+  const multiTempOption = useMemo(() => {
+    if (!isMultiCity) return null;
+    return {
+      backgroundColor: "transparent",
+      tooltip: COMMON_TOOLTIP,
+      legend: { top: 0, textStyle: { color: "#cbd5e1" } },
+      grid: { left: 52, right: 24, top: 38, bottom: 52 },
+      xAxis: {
+        type: "category",
+        data: grouped.labels,
+        axisLabel: { color: "#94a3b8", fontSize: 11 },
+        axisLine: { lineStyle: { color: "#334155" } },
+      },
+      yAxis: {
+        type: "value",
+        axisLabel: { color: "#94a3b8", formatter: "{value}°C" },
+        splitLine: { lineStyle: { color: "#1e293b" } },
+      },
+      dataZoom: COMMON_DATA_ZOOM,
+      series: grouped.sensors.map((s) => ({
+        name: s.name,
+        type: "line",
+        sampling: "lttb",
+        showSymbol: false,
+        smooth: true,
+        lineStyle: { width: 2, color: s.color },
+        itemStyle: { color: s.color },
+        data: grouped.extractMetric(s.id, "temperature_c"),
+      })),
+    };
+  }, [grouped, isMultiCity]);
+
+  // 다중 도시: 상대습도 비교 차트
+  const multiHumOption = useMemo(() => {
+    if (!isMultiCity) return null;
+    return {
+      backgroundColor: "transparent",
+      tooltip: COMMON_TOOLTIP,
+      legend: { top: 0, textStyle: { color: "#cbd5e1" } },
+      grid: { left: 52, right: 24, top: 38, bottom: 52 },
+      xAxis: {
+        type: "category",
+        data: grouped.labels,
+        axisLabel: { color: "#94a3b8", fontSize: 11 },
+        axisLine: { lineStyle: { color: "#334155" } },
+      },
+      yAxis: {
+        type: "value",
+        min: 0,
+        max: 100,
+        axisLabel: { color: "#94a3b8", formatter: "{value}%" },
+        splitLine: { lineStyle: { color: "#1e293b" } },
+      },
+      dataZoom: COMMON_DATA_ZOOM,
+      series: grouped.sensors.map((s) => ({
+        name: s.name,
+        type: "line",
+        sampling: "lttb",
+        showSymbol: false,
+        smooth: true,
+        lineStyle: { width: 1.8, color: s.color },
+        itemStyle: { color: s.color },
+        data: grouped.extractMetric(s.id, "humidity_pct"),
+      })),
+    };
+  }, [grouped, isMultiCity]);
+
+  const precipOption = useMemo(
+    () => ({
+      backgroundColor: "transparent",
+      tooltip: COMMON_TOOLTIP,
+      legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
+      grid: { left: 50, right: 20, top: isMultiCity ? 34 : 20, bottom: 52 },
+      xAxis: {
+        type: "category",
+        data: grouped.labels,
+        axisLabel: { color: "#94a3b8", fontSize: 11 },
+        axisLine: { lineStyle: { color: "#334155" } },
+      },
+      yAxis: {
+        type: "value",
+        axisLabel: { color: "#94a3b8", formatter: "{value} mm" },
+        splitLine: { lineStyle: { color: "#1e293b" } },
+      },
+      dataZoom: COMMON_DATA_ZOOM,
+      series: grouped.sensors.map((s) => ({
+        name: isMultiCity ? s.name : "강수량 (mm)",
+        type: "bar",
+        itemStyle: { color: isMultiCity ? s.color : "#60a5fa", borderRadius: [2, 2, 0, 0] },
+        data: grouped.extractMetric(s.id, "precipitation_mm"),
+      })),
+    }),
+    [grouped, isMultiCity]
+  );
+
+  const windOption = useMemo(
+    () => ({
+      backgroundColor: "transparent",
+      tooltip: COMMON_TOOLTIP,
+      legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
+      grid: { left: 50, right: 20, top: isMultiCity ? 34 : 20, bottom: 52 },
+      xAxis: {
+        type: "category",
+        data: grouped.labels,
+        axisLabel: { color: "#94a3b8", fontSize: 11 },
+        axisLine: { lineStyle: { color: "#334155" } },
+      },
+      yAxis: {
+        type: "value",
+        axisLabel: { color: "#94a3b8", formatter: "{value} m/s" },
+        splitLine: { lineStyle: { color: "#1e293b" } },
+      },
+      dataZoom: COMMON_DATA_ZOOM,
+      series: grouped.sensors.map((s, idx) => ({
+        name: isMultiCity ? s.name : "풍속 (m/s)",
+        type: "line",
+        sampling: "lttb",
+        showSymbol: false,
+        smooth: true,
+        lineStyle: { width: 1.7, color: isMultiCity ? s.color : "#facc15" },
+        itemStyle: { color: isMultiCity ? s.color : "#facc15" },
+        data: grouped.extractMetric(s.id, "wind_speed_ms"),
+        ...(idx === 0
+          ? {
+              markLine: {
+                silent: true,
+                symbol: "none",
+                lineStyle: { color: "#ef4444", type: "dashed" },
+                label: { color: "#fca5a5", formatter: "강풍 14 m/s" },
+                data: [{ yAxis: 14 }],
+              },
+            }
+          : {}),
+      })),
+    }),
+    [grouped, isMultiCity]
+  );
+
+  const pressureOption = useMemo(
+    () => ({
+      backgroundColor: "transparent",
+      tooltip: COMMON_TOOLTIP,
+      legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
+      grid: { left: 60, right: 20, top: isMultiCity ? 34 : 20, bottom: 52 },
+      xAxis: {
+        type: "category",
+        data: grouped.labels,
+        axisLabel: { color: "#94a3b8", fontSize: 11 },
+        axisLine: { lineStyle: { color: "#334155" } },
+      },
+      yAxis: {
+        type: "value",
+        scale: true,
+        axisLabel: { color: "#94a3b8", formatter: "{value} hPa" },
+        splitLine: { lineStyle: { color: "#1e293b" } },
+      },
+      dataZoom: COMMON_DATA_ZOOM,
+      series: grouped.sensors.map((s) => ({
+        name: isMultiCity ? s.name : "지표 기압 (hPa)",
+        type: "line",
+        sampling: "lttb",
+        showSymbol: false,
+        smooth: true,
+        lineStyle: { width: 1.7, color: isMultiCity ? s.color : "#c084fc" },
+        itemStyle: { color: isMultiCity ? s.color : "#c084fc" },
+        data: grouped.extractMetric(s.id, "pressure_hpa"),
+      })),
+    }),
+    [grouped, isMultiCity]
+  );
+
+  if (loading) {
+    return <div className="empty-box">차트 데이터를 불러오는 중입니다...</div>;
+  }
+
+  if (readings.length === 0) {
+    return <div className="empty-box">선택한 기간/도시에 표시할 센서 데이터가 없습니다.</div>;
+  }
+
+  return (
+    <div className="charts-stack">
+      <div className="hint-bar">
+        <span>
+          마우스 휠 스크롤로 확대·축소, 드래그로 좌우 이동, 모바일은 두 손가락 핀치 줌이 가능합니다.
+          (조회 건수: <strong>{readings.length.toLocaleString()}</strong>건)
+        </span>
+        <button className="btn-secondary" onClick={() => setResetSignal((n) => n + 1)}>
+          <RotateCcw size={14} /> 줌 초기화
+        </button>
+      </div>
+
+      {isMultiCity ? (
+        <div className="charts-grid-2">
+          <section className="panel-card">
+            <div className="panel-header">
+              <h3>도시별 기온 비교 (°C)</h3>
+              <span className="badge">{bucket === "day" ? "일별 평균" : "시간별 관측"}</span>
+            </div>
+            <EChartBox option={multiTempOption} height={340} resetSignal={resetSignal} />
+          </section>
+
+          <section className="panel-card">
+            <div className="panel-header">
+              <h3>도시별 상대습도 비교 (%)</h3>
+              <span className="badge">{bucket === "day" ? "일별 평균" : "시간별 관측"}</span>
+            </div>
+            <EChartBox option={multiHumOption} height={340} resetSignal={resetSignal} />
+          </section>
+        </div>
+      ) : (
+        <section className="panel-card">
+          <div className="panel-header">
+            <h3>{grouped.sensors[0]?.name} 기온 (°C) 및 상대습도 (%) 추이</h3>
+            <span className="badge">{bucket === "day" ? "일별 평균" : "시간별 관측"}</span>
+          </div>
+          <EChartBox option={singleTempHumOption} height={360} resetSignal={resetSignal} />
+        </section>
+      )}
+
+      <div className="charts-grid-3">
+        <section className="panel-card">
+          <div className="panel-header">
+            <h3>강수량 (mm)</h3>
+          </div>
+          <EChartBox option={precipOption} height={280} resetSignal={resetSignal} />
+        </section>
+
+        <section className="panel-card">
+          <div className="panel-header">
+            <h3>풍속 (m/s)</h3>
+          </div>
+          <EChartBox option={windOption} height={280} resetSignal={resetSignal} />
+        </section>
+
+        <section className="panel-card">
+          <div className="panel-header">
+            <h3>지표 기압 (hPa)</h3>
+          </div>
+          <EChartBox option={pressureOption} height={280} resetSignal={resetSignal} />
+        </section>
+      </div>
+    </div>
+  );
+}

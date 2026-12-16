@@ -1,0 +1,95 @@
+====================================================================
+  DB-Graph (sensor-stream-hub) 터미널 실행 명령어 모음
+  기준 경로: C:\projects\DB-Graph
+====================================================================
+
+[1] DB 실행 / 상태 확인 / 중지 (Docker)
+--------------------------------------------------------------------
+# PostgreSQL(TimescaleDB) 실행 (백그라운드)
+docker compose up -d
+
+# 실행 중인 컨테이너 상태 확인
+docker compose ps
+
+# 컨테이너 중지 (데이터 유지)
+docker compose down
+
+# DB 완전 초기화 (볼륨 삭제 후 재생성 - 주의: 기존 데이터 삭제됨)
+docker compose down -v
+docker compose up -d
+
+
+[2] 백엔드 API 서버 실행 (포트 4000) - 터미널 1
+--------------------------------------------------------------------
+# 패키지 설치 (최초 1회)
+npm --prefix backend install
+
+# 개발 모드 실행 (코드 수정 시 자동 재시작)
+npm --prefix backend run dev
+
+# 헬스 체크 확인 (브라우저 또는 터미널)
+# http://localhost:4000/api/health
+
+
+[3] 프론트엔드 웹 & 모바일(PWA) 실행 (포트 5173) - 터미널 2
+--------------------------------------------------------------------
+# 패키지 설치 (최초 1회)
+npm --prefix frontend install
+
+# 개발 서버 실행 (PC + 같은 Wi-Fi 모바일 접속 허용)
+npm --prefix frontend run dev
+
+# 프로덕션 빌드 테스트
+npm --prefix frontend run build
+
+# 접속 주소
+# - PC: http://localhost:5173
+# - 스마트폰(같은 Wi-Fi): ipconfig 로 확인한 Wi-Fi/이더넷 IPv4 주소 뒤에 :5173
+ipconfig
+
+
+[4] Python 데이터 수집 / DB 적재 / 실시간 시뮬레이터 (uv)
+--------------------------------------------------------------------
+# 가상환경 생성 및 패키지 동기화 (최초 1회)
+uv sync --project data-pipeline
+
+# 서울·전주·광주 2025년 1년치 실제 기상 데이터 수집 (Excel & CSV 생성)
+uv run --project data-pipeline python data-pipeline\fetch_jeonju_data.py
+
+# 특정 기간 수집 예시
+uv run --project data-pipeline python data-pipeline\fetch_jeonju_data.py --start 2025-01-01 --end 2025-12-31
+
+# CSV/Excel 데이터를 PostgreSQL에 적재 (중복 방지 UPSERT)
+uv run --project data-pipeline python data-pipeline\import_excel_to_db.py --file data\korea_3cities_2025.csv
+
+# DB 저장 없이 파싱·단위 변환 결과만 미리 확인
+uv run --project data-pipeline python data-pipeline\import_excel_to_db.py --file data\korea_3cities_2025.csv --dry-run
+
+# 실시간 센서 송출 시뮬레이터 (5초마다 백엔드 API로 전송 + 이상치 경보 생성, 종료: Ctrl+C)
+uv run --project data-pipeline python data-pipeline\simulate_realtime.py --mode api --interval 5
+
+
+[5] DB 조회 / 사용량 / 포트 확인
+--------------------------------------------------------------------
+# PostgreSQL 접속 (psql)
+docker exec -it dbgraph-postgres psql -U jeonju_admin -d jeonju_iot
+
+# 도시별 적재 건수 바로 확인
+docker exec -it dbgraph-postgres psql -U jeonju_admin -d jeonju_iot -c "SELECT sensor_id, COUNT(*) FROM sensor_readings GROUP BY sensor_id ORDER BY sensor_id;"
+
+# DB 디스크 용량 확인
+docker exec -it dbgraph-postgres psql -U jeonju_admin -d jeonju_iot -c "SELECT pg_size_pretty(pg_database_size('jeonju_iot')) AS db_size;"
+
+# Docker 실시간 CPU/메모리 사용량 (종료: Ctrl+C)
+docker stats
+
+# 프로젝트 포트(5432, 4000, 5173) 점유 여부 확인
+netstat -ano | findstr "5432 4000 5173"
+
+
+[6] Git 커밋 / 푸시
+--------------------------------------------------------------------
+git status
+git add .
+git commit -m "feat: 작업 내용 요약"
+git push

@@ -1,0 +1,501 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import cors from "cors";
+import dotenv from "dotenv";
+import express from "express";
+import multer from "multer";
+import { pool } from "./db.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, "..", "..");
+dotenv.config({ path: path.resolve(ROOT_DIR, ".env") });
+
+const UPLOADS_DIR = path.resolve(__dirname, "..", "uploads");
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+const app = express();
+const PORT = Number(process.env.API_PORT || 4000);
+
+app.use(cors());
+app.use(express.json({ limit: "10mb" }));
+
+// 업로드된 이미지·비디오 정적 제공 (Express 기본 HTTP Range 스트리밍 지원)
+app.use("/uploads", express.static(UPLOADS_DIR));
+
+// Multer 파일 업로드 설정 (이미지/비디오)
+const ALLOWED_MIME_PREFIXES = ["image/", "video/"];
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase() || ".bin";
+    const safeName = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`;
+    cb(null, safeName);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 100 * 1024 * 1024 }, // 최대 100MB
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_MIME_PREFIXES.some((prefix) => file.mimetype.startsWith(prefix))) {
+      cb(null, true);
+    } else {
+      cb(new Error("이미지 또는 비디오 파일만 업로드할 수 있습니다."));
+    }
+  },
+});
+
+// 실시간 수신 시 자동 경보 판정 기준
+const ALERT_THRESHOLDS = [
+  { metric: "temperature_c", threshold: 33.0, severity: "WARNING", label: "고온 주의보 임계치 초과" },
+  { metric: "humidity_pct", threshold: 88.0, severity: "WARNING", label: "고습 주의보 임계치 초과" },
+  { metric: "wind_speed_ms", threshold: 14.0, severity: "CRITICAL", label: "강풍 경보 임계치 초과" },
+];
+
+// 공통 기간/지점 WHERE 절 생성 헬퍼
+function buildReadingFilters({ sensorId, from, to }) {
+  const conditions = [];
+  const params = [];
+
+  if (sensorId && sensorId !== "ALL") {
+    params.push(sensorId);
+    conditions.push(`r.sensor_id = $${params.length}`);
+  }
+  if (from) {
+    params.push(from);
+    conditions.push(`r.recorded_at >= $${params.length}::timestamptz`);
+  }
+  if (to) {
+    params.push(to);
+    conditions.push(`r.recorded_at <= $${params.length}::timestamptz`);
+  }
+
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  return { whereSql, params };
+}
+
+// 1. 헬스 체크
+app.get("/api/health", async (_req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT
+         COUNT(*)::int AS total_readings,
+         MIN(recorded_at) AS min_time,
+         MAX(recorded_at) AS max_time
+       FROM sensor_readings;`
+    );
+    res.json({ ok: true, db: "connected", stats: rows[0] });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// 2. 관측 지점 목록 조회 (각 지점별 데이터 건수 포함)
+app.get("/api/sensors", async (_req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT
+         s.sensor_id,
+         s.name,
+         s.district,
+         s.latitude,
+         s.longitude,
+         s.elevation_m,
+         s.status,
+         COUNT(r.recorded_at)::int AS reading_count,
+         MIN(r.recorded_at) AS first_recorded_at,
+         MAX(r.recorded_at) AS last_recorded_at
+       FROM sensors s
+       LEFT JOIN sensor_readings r ON r.sensor_id = s.sensor_id
+       GROUP BY s.sensor_id
+       ORDER BY s.sensor_id;`
+    );
+    res.json({ sensors: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 3. 기간별 요약 KPI 조회
+app.get("/api/summary", async (req, res) => {
+  try {
+    const { sensorId = "ALL", from, to } = req.query;
+    const { whereSql, params } = buildReadingFilters({ sensorId, from, to });
+
+    const { rows } = await pool.query(
+      `WITH filtered AS (
+         SELECT r.*
+         FROM sensor_readings r
+         ${whereSql}
+       ),
+       city_precip AS (
+         SELECT sensor_id, COALESCE(SUM(precipitation_mm), 0) AS city_total
+         FROM filtered
+         GROUP BY sensor_id
+       )
+       SELECT
+         COUNT(*)::int AS count,
+         COUNT(DISTINCT sensor_id)::int AS city_count,
+         ROUND(AVG(temperature_c)::numeric, 1)::float AS avg_temp,
+         ROUND(MIN(temperature_c)::numeric, 1)::float AS min_temp,
+         ROUND(MAX(temperature_c)::numeric, 1)::float AS max_temp,
+         ROUND(AVG(humidity_pct)::numeric, 1)::float AS avg_humidity,
+         ROUND(COALESCE((SELECT AVG(city_total) FROM city_precip), 0)::numeric, 1)::float AS total_precipitation,
+         ROUND(COALESCE(MAX(wind_speed_ms), 0)::numeric, 1)::float AS max_wind,
+         ROUND(AVG(pressure_hpa)::numeric, 1)::float AS avg_pressure
+       FROM filtered;`,
+      params
+    );
+
+    res.json({ summary: rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 4. 차트용 시계열 데이터 조회 (시간별 또는 일별 집계)
+app.get("/api/readings", async (req, res) => {
+  try {
+    const { sensorId = "ALL", from, to, bucket = "hour" } = req.query;
+    const { whereSql, params } = buildReadingFilters({ sensorId, from, to });
+
+    if (bucket === "day") {
+      const { rows } = await pool.query(
+        `SELECT
+           time_bucket('1 day', r.recorded_at AT TIME ZONE 'Asia/Seoul') AS time_kst,
+           r.sensor_id,
+           s.name AS sensor_name,
+           ROUND(AVG(r.temperature_c)::numeric, 2)::float AS temperature_c,
+           ROUND(AVG(r.humidity_pct)::numeric, 1)::float AS humidity_pct,
+           ROUND(COALESCE(SUM(r.precipitation_mm), 0)::numeric, 2)::float AS precipitation_mm,
+           ROUND(AVG(r.wind_speed_ms)::numeric, 2)::float AS wind_speed_ms,
+           ROUND(AVG(r.pressure_hpa)::numeric, 1)::float AS pressure_hpa
+         FROM sensor_readings r
+         JOIN sensors s ON s.sensor_id = r.sensor_id
+         ${whereSql}
+         GROUP BY 1, r.sensor_id, s.name
+         ORDER BY 1 ASC, r.sensor_id ASC;`,
+        params
+      );
+      return res.json({ bucket: "day", count: rows.length, readings: rows });
+    }
+
+    const { rows } = await pool.query(
+      `SELECT
+         r.recorded_at,
+         r.sensor_id,
+         s.name AS sensor_name,
+         r.temperature_c,
+         r.humidity_pct,
+         r.precipitation_mm,
+         r.wind_speed_ms,
+         r.pressure_hpa,
+         r.source
+       FROM sensor_readings r
+       JOIN sensors s ON s.sensor_id = r.sensor_id
+       ${whereSql}
+       ORDER BY r.recorded_at ASC, r.sensor_id ASC
+       LIMIT 40000;`,
+      params
+    );
+
+    res.json({ bucket: "hour", count: rows.length, readings: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 5. 데이터 표(Table)용 페이지네이션 조회
+app.get("/api/readings/table", async (req, res) => {
+  try {
+    const {
+      sensorId = "ALL",
+      from,
+      to,
+      page = "1",
+      pageSize = "25",
+      sort = "desc",
+    } = req.query;
+
+    const pageNum = Math.max(1, Number.parseInt(page, 10) || 1);
+    const sizeNum = Math.min(200, Math.max(5, Number.parseInt(pageSize, 10) || 25));
+    const offset = (pageNum - 1) * sizeNum;
+    const orderDir = sort === "asc" ? "ASC" : "DESC";
+
+    const { whereSql, params } = buildReadingFilters({ sensorId, from, to });
+
+    const countResult = await pool.query(
+      `SELECT COUNT(*)::int AS total FROM sensor_readings r ${whereSql};`,
+      params
+    );
+    const total = countResult.rows[0].total;
+
+    const dataParams = [...params, sizeNum, offset];
+    const { rows } = await pool.query(
+      `SELECT
+         r.recorded_at,
+         r.sensor_id,
+         s.name AS sensor_name,
+         r.temperature_c,
+         r.humidity_pct,
+         r.precipitation_mm,
+         r.wind_speed_ms,
+         r.pressure_hpa,
+         r.source
+       FROM sensor_readings r
+       JOIN sensors s ON s.sensor_id = r.sensor_id
+       ${whereSql}
+       ORDER BY r.recorded_at ${orderDir}, r.sensor_id ASC
+       LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length};`,
+      dataParams
+    );
+
+    res.json({
+      page: pageNum,
+      pageSize: sizeNum,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / sizeNum)),
+      rows,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 6. 실시간 센서 데이터 수신 (simulate_realtime.py --mode api 연동)
+app.post("/api/readings", async (req, res) => {
+  const payload = Array.isArray(req.body?.readings)
+    ? req.body.readings
+    : req.body?.sensor_id
+      ? [req.body]
+      : [];
+
+  if (payload.length === 0) {
+    return res.status(400).json({ error: "readings 배열 또는 센서 데이터 객체가 필요합니다." });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    let insertedAlerts = 0;
+
+    for (const r of payload) {
+      const recordedAt = r.recorded_at || new Date().toISOString();
+      await client.query(
+        `INSERT INTO sensor_readings (
+           recorded_at, sensor_id, temperature_c, humidity_pct,
+           precipitation_mm, wind_speed_ms, pressure_hpa, source
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (recorded_at, sensor_id) DO UPDATE SET
+           temperature_c    = EXCLUDED.temperature_c,
+           humidity_pct     = EXCLUDED.humidity_pct,
+           precipitation_mm = EXCLUDED.precipitation_mm,
+           wind_speed_ms    = EXCLUDED.wind_speed_ms,
+           pressure_hpa     = EXCLUDED.pressure_hpa,
+           source           = EXCLUDED.source;`,
+        [
+          recordedAt,
+          r.sensor_id,
+          r.temperature_c ?? null,
+          r.humidity_pct ?? null,
+          r.precipitation_mm ?? null,
+          r.wind_speed_ms ?? null,
+          r.pressure_hpa ?? null,
+          r.source || "realtime_api",
+        ]
+      );
+
+      for (const rule of ALERT_THRESHOLDS) {
+        const val = r[rule.metric];
+        if (typeof val === "number" && val >= rule.threshold) {
+          const msg = `[${r.sensor_id}] ${rule.label}: ${val} (기준 ${rule.threshold})`;
+          await client.query(
+            `INSERT INTO alert_events (
+               sensor_id, metric, measured_value, threshold_value,
+               severity, message, triggered_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7);`,
+            [r.sensor_id, rule.metric, val, rule.threshold, rule.severity, msg, recordedAt]
+          );
+          insertedAlerts += 1;
+        }
+      }
+    }
+
+    await client.query("COMMIT");
+    res.status(201).json({ ok: true, count: payload.length, alertsCreated: insertedAlerts });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
+  }
+});
+
+// 7. 현장 이미지·비디오 목록 조회
+app.get("/api/media", async (req, res) => {
+  try {
+    const { sensorId = "ALL", type = "ALL" } = req.query;
+    const conditions = [];
+    const params = [];
+
+    if (sensorId && sensorId !== "ALL") {
+      params.push(sensorId);
+      conditions.push(`m.sensor_id = $${params.length}`);
+    }
+    if (type && type !== "ALL") {
+      params.push(type);
+      conditions.push(`m.media_type = $${params.length}`);
+    }
+
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const { rows } = await pool.query(
+      `SELECT
+         m.id,
+         m.sensor_id,
+         s.name AS sensor_name,
+         m.media_type,
+         m.title,
+         m.file_url,
+         m.captured_at,
+         m.file_size_bytes,
+         m.metadata
+       FROM media_assets m
+       JOIN sensors s ON s.sensor_id = m.sensor_id
+       ${whereSql}
+       ORDER BY m.captured_at DESC
+       LIMIT 100;`,
+      params
+    );
+
+    res.json({ media: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 8. 현장 이미지·비디오 파일 업로드
+app.post("/api/media", upload.single("file"), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: "업로드할 이미지 또는 비디오 파일이 필요합니다." });
+    }
+
+    const sensorId = req.body.sensor_id || "KR-JEONJU-01";
+    const title = (req.body.title || req.file.originalname).trim();
+    const mediaType = req.file.mimetype.startsWith("video/") ? "video" : "image";
+    const fileUrl = `/uploads/${req.file.filename}`;
+    const metadata = {
+      originalName: req.file.originalname,
+      mimeType: req.file.mimetype,
+    };
+
+    const { rows } = await pool.query(
+      `INSERT INTO media_assets (
+         sensor_id, media_type, title, file_url, file_size_bytes, metadata
+       )
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+       RETURNING *;`,
+      [sensorId, mediaType, title, fileUrl, req.file.size, JSON.stringify(metadata)]
+    );
+
+    res.status(201).json({ ok: true, item: rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 9. 현장 미디어 삭제
+app.delete("/api/media/:id", async (req, res) => {
+  try {
+    const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ error: "올바른 미디어 ID가 아닙니다." });
+    }
+
+    const { rows } = await pool.query(
+      `DELETE FROM media_assets WHERE id = $1 RETURNING file_url;`,
+      [id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: "해당 미디어를 찾을 수 없습니다." });
+    }
+
+    const fileUrl = rows[0].file_url || "";
+    if (fileUrl.startsWith("/uploads/")) {
+      const targetPath = path.join(UPLOADS_DIR, path.basename(fileUrl));
+      if (fs.existsSync(targetPath)) {
+        fs.unlinkSync(targetPath);
+      }
+    }
+
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 10. 경보 이력 조회 및 확인 처리
+app.get("/api/alerts", async (req, res) => {
+  try {
+    const { sensorId = "ALL" } = req.query;
+    const params = [];
+    let whereSql = "";
+    if (sensorId && sensorId !== "ALL") {
+      params.push(sensorId);
+      whereSql = "WHERE a.sensor_id = $1";
+    }
+
+    const { rows } = await pool.query(
+      `SELECT
+         a.id,
+         a.sensor_id,
+         s.name AS sensor_name,
+         a.metric,
+         a.measured_value,
+         a.threshold_value,
+         a.severity,
+         a.message,
+         a.triggered_at,
+         a.acknowledged
+       FROM alert_events a
+       JOIN sensors s ON s.sensor_id = a.sensor_id
+       ${whereSql}
+       ORDER BY a.triggered_at DESC
+       LIMIT 100;`,
+      params
+    );
+
+    res.json({ alerts: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch("/api/alerts/:id/ack", async (req, res) => {
+  try {
+    const id = Number.parseInt(req.params.id, 10);
+    const { rows } = await pool.query(
+      `UPDATE alert_events SET acknowledged = TRUE WHERE id = $1 RETURNING *;`,
+      [id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: "해당 경보를 찾을 수 없습니다." });
+    }
+    res.json({ ok: true, alert: rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 에러 핸들러 (Multer 용량/파일유형 오류 등)
+app.use((err, _req, res, _next) => {
+  res.status(400).json({ error: err.message || "요청 처리 중 오류가 발생했습니다." });
+});
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`[DB-Graph Backend] Express API 서버 실행 중: http://localhost:${PORT}`);
+});

@@ -32,9 +32,9 @@ load_dotenv(ROOT_DIR / ".env")
 KST = ZoneInfo("Asia/Seoul")
 
 SENSORS = [
-    {"sensor_id": "JJ-WANSAN-01", "base_temp": 18.5, "base_hum": 58.0, "base_wind": 2.2},
-    {"sensor_id": "JJ-DEOKJIN-01", "base_temp": 17.8, "base_hum": 63.0, "base_wind": 2.6},
-    {"sensor_id": "JJ-INNOVATION-01", "base_temp": 17.2, "base_hum": 60.0, "base_wind": 3.4},
+    {"sensor_id": "KR-SEOUL-01", "base_temp": 14.0, "base_hum": 58.0, "base_wind": 2.4},
+    {"sensor_id": "KR-JEONJU-01", "base_temp": 16.0, "base_hum": 64.0, "base_wind": 2.1},
+    {"sensor_id": "KR-GWANGJU-01", "base_temp": 17.2, "base_hum": 65.0, "base_wind": 2.3},
 ]
 
 THRESHOLDS = {
