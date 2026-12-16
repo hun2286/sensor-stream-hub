@@ -124,8 +124,7 @@ def main() -> int:
         frames.append(df)
         print(f"    -> {len(df):,}건 수신 완료")
 
-    readings_df = pd.concat(frames, ignore_index=True)
-    readings_df.sort_values(["recorded_at", "sensor_id"], inplace=True)
+    readings_df = pd.concat(frames, ignore_index=True).sort_values(["recorded_at", "sensor_id"])
 
     sensors_df = pd.DataFrame(CITY_SENSORS)
 

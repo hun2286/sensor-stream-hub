@@ -65,6 +65,9 @@ uv run --project data-pipeline python data-pipeline\import_excel_to_db.py --file
 # DB 저장 없이 파싱·단위 변환 결과만 미리 확인
 uv run --project data-pipeline python data-pipeline\import_excel_to_db.py --file data\korea_3cities_2025.csv --dry-run
 
+# 적재된 실제 기상 데이터에서 폭염·한파·호우·강풍 경보 자동 추출 (alert_events)
+uv run --project data-pipeline python data-pipeline\generate_alerts.py
+
 # 실시간 센서 송출 시뮬레이터 (5초마다 백엔드 API로 전송 + 이상치 경보 생성, 종료: Ctrl+C)
 uv run --project data-pipeline python data-pipeline\simulate_realtime.py --mode api --interval 5
 

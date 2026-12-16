@@ -276,8 +276,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--sensor-id",
-        default="JJ-WANSAN-01",
-        help="Open-Meteo 단일 지점 CSV 적재 시 부여할 sensor_id (기본: JJ-WANSAN-01)",
+        default="KR-JEONJU-01",
+        help="Open-Meteo 단일 지점 CSV 적재 시 부여할 sensor_id (기본: KR-JEONJU-01)",
     )
     parser.add_argument(
         "--dry-run",

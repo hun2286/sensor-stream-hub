@@ -88,7 +88,7 @@ export default function MediaView({ sensors, sensorId, refreshKey }) {
             value={uploadSensorId}
             onChange={(e) => setUploadSensorId(e.target.value)}
           >
-            {(sensors.length ? sensors : [{ sensor_id: "JJ-WANSAN-01", name: "전주 완산구 (한옥마을)" }]).map(
+            {(sensors.length ? sensors : [{ sensor_id: "KR-JEONJU-01", name: "전주시" }]).map(
               (s) => (
                 <option key={s.sensor_id} value={s.sensor_id}>
                   {s.name}

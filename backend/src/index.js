@@ -46,12 +46,51 @@ const upload = multer({
   },
 });
 
-// 실시간 수신 시 자동 경보 판정 기준
-const ALERT_THRESHOLDS = [
-  { metric: "temperature_c", threshold: 33.0, severity: "WARNING", label: "고온 주의보 임계치 초과" },
-  { metric: "humidity_pct", threshold: 88.0, severity: "WARNING", label: "고습 주의보 임계치 초과" },
-  { metric: "wind_speed_ms", threshold: 14.0, severity: "CRITICAL", label: "강풍 경보 임계치 초과" },
-];
+// 실시간 수신 시 자동 경보 판정 기준 (generate_alerts.py와 통일)
+function evaluateAlertRules(r) {
+  const alerts = [];
+  if (typeof r.temperature_c === "number" && r.temperature_c >= 33.0) {
+    const isCritical = r.temperature_c >= 35.0;
+    alerts.push({
+      metric: "heat_temp",
+      value: r.temperature_c,
+      threshold: isCritical ? 35.0 : 33.0,
+      severity: isCritical ? "CRITICAL" : "WARNING",
+      message: `[${r.sensor_id}] ${isCritical ? "폭염 경보" : "폭염 주의"} (기온 ${r.temperature_c}°C)`,
+    });
+  }
+  if (typeof r.temperature_c === "number" && r.temperature_c <= -10.0) {
+    const isCritical = r.temperature_c <= -12.0;
+    alerts.push({
+      metric: "cold_temp",
+      value: r.temperature_c,
+      threshold: isCritical ? -12.0 : -10.0,
+      severity: isCritical ? "CRITICAL" : "WARNING",
+      message: `[${r.sensor_id}] ${isCritical ? "한파 경보" : "한파 주의"} (기온 ${r.temperature_c}°C)`,
+    });
+  }
+  if (typeof r.precipitation_mm === "number" && r.precipitation_mm >= 10.0) {
+    const isCritical = r.precipitation_mm >= 15.0;
+    alerts.push({
+      metric: "precipitation_mm",
+      value: r.precipitation_mm,
+      threshold: isCritical ? 15.0 : 10.0,
+      severity: isCritical ? "CRITICAL" : "WARNING",
+      message: `[${r.sensor_id}] ${isCritical ? "호우 경보" : "호우 주의"} (강수량 ${r.precipitation_mm}mm/h)`,
+    });
+  }
+  if (typeof r.wind_speed_ms === "number" && r.wind_speed_ms >= 10.0) {
+    const isCritical = r.wind_speed_ms >= 14.0;
+    alerts.push({
+      metric: "wind_speed_ms",
+      value: r.wind_speed_ms,
+      threshold: isCritical ? 14.0 : 10.0,
+      severity: isCritical ? "CRITICAL" : "WARNING",
+      message: `[${r.sensor_id}] ${isCritical ? "강풍 경보" : "강풍 주의"} (풍속 ${r.wind_speed_ms}m/s)`,
+    });
+  }
+  return alerts;
+}
 
 // 공통 기간/지점 WHERE 절 생성 헬퍼
 function buildReadingFilters({ sensorId, from, to }) {
@@ -163,7 +202,7 @@ app.get("/api/readings", async (req, res) => {
     if (bucket === "day") {
       const { rows } = await pool.query(
         `SELECT
-           time_bucket('1 day', r.recorded_at AT TIME ZONE 'Asia/Seoul') AS time_kst,
+           time_bucket('1 day', r.recorded_at, 'Asia/Seoul') AS recorded_at,
            r.sensor_id,
            s.name AS sensor_name,
            ROUND(AVG(r.temperature_c)::numeric, 2)::float AS temperature_c,
@@ -206,7 +245,15 @@ app.get("/api/readings", async (req, res) => {
   }
 });
 
-// 5. 데이터 표(Table)용 페이지네이션 조회
+// 5. 데이터 표(Table)용 페이지네이션 조회 (기본 오름차순 + 날짜/수치 구간 필터 지원)
+const ALLOWED_RANGE_METRICS = new Set([
+  "temperature_c",
+  "humidity_pct",
+  "precipitation_mm",
+  "wind_speed_ms",
+  "pressure_hpa",
+]);
+
 app.get("/api/readings/table", async (req, res) => {
   try {
     const {
@@ -215,15 +262,44 @@ app.get("/api/readings/table", async (req, res) => {
       to,
       page = "1",
       pageSize = "25",
-      sort = "desc",
+      sort = "asc",
+      metric = "",
+      minVal = "",
+      maxVal = "",
     } = req.query;
 
     const pageNum = Math.max(1, Number.parseInt(page, 10) || 1);
     const sizeNum = Math.min(200, Math.max(5, Number.parseInt(pageSize, 10) || 25));
     const offset = (pageNum - 1) * sizeNum;
-    const orderDir = sort === "asc" ? "ASC" : "DESC";
+    const orderDir = sort === "desc" ? "DESC" : "ASC";
 
-    const { whereSql, params } = buildReadingFilters({ sensorId, from, to });
+    const conditions = [];
+    const params = [];
+
+    if (sensorId && sensorId !== "ALL") {
+      params.push(sensorId);
+      conditions.push(`r.sensor_id = $${params.length}`);
+    }
+    if (from) {
+      params.push(from);
+      conditions.push(`r.recorded_at >= $${params.length}::timestamptz`);
+    }
+    if (to) {
+      params.push(to);
+      conditions.push(`r.recorded_at <= $${params.length}::timestamptz`);
+    }
+    if (ALLOWED_RANGE_METRICS.has(metric)) {
+      if (minVal !== "" && !Number.isNaN(Number(minVal))) {
+        params.push(Number(minVal));
+        conditions.push(`r.${metric} >= $${params.length}`);
+      }
+      if (maxVal !== "" && !Number.isNaN(Number(maxVal))) {
+        params.push(Number(maxVal));
+        conditions.push(`r.${metric} <= $${params.length}`);
+      }
+    }
+
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
     const countResult = await pool.query(
       `SELECT COUNT(*)::int AS total FROM sensor_readings r ${whereSql};`,
@@ -307,20 +383,16 @@ app.post("/api/readings", async (req, res) => {
         ]
       );
 
-      for (const rule of ALERT_THRESHOLDS) {
-        const val = r[rule.metric];
-        if (typeof val === "number" && val >= rule.threshold) {
-          const msg = `[${r.sensor_id}] ${rule.label}: ${val} (기준 ${rule.threshold})`;
-          await client.query(
-            `INSERT INTO alert_events (
-               sensor_id, metric, measured_value, threshold_value,
-               severity, message, triggered_at
-             )
-             VALUES ($1, $2, $3, $4, $5, $6, $7);`,
-            [r.sensor_id, rule.metric, val, rule.threshold, rule.severity, msg, recordedAt]
-          );
-          insertedAlerts += 1;
-        }
+      for (const alert of evaluateAlertRules(r)) {
+        await client.query(
+          `INSERT INTO alert_events (
+             sensor_id, metric, measured_value, threshold_value,
+             severity, message, triggered_at
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7);`,
+          [r.sensor_id, alert.metric, alert.value, alert.threshold, alert.severity, alert.message, recordedAt]
+        );
+        insertedAlerts += 1;
       }
     }
 
@@ -384,12 +456,14 @@ app.post("/api/media", upload.single("file"), async (req, res) => {
       return res.status(400).json({ error: "업로드할 이미지 또는 비디오 파일이 필요합니다." });
     }
 
+    // Multer는 기본 latin1으로 originalname을 디코딩하므로 한글 파일명 깨짐 방지
+    const decodedOriginalName = Buffer.from(req.file.originalname, "latin1").toString("utf8");
     const sensorId = req.body.sensor_id || "KR-JEONJU-01";
-    const title = (req.body.title || req.file.originalname).trim();
+    const title = (req.body.title || decodedOriginalName).trim();
     const mediaType = req.file.mimetype.startsWith("video/") ? "video" : "image";
     const fileUrl = `/uploads/${req.file.filename}`;
     const metadata = {
-      originalName: req.file.originalname,
+      originalName: decodedOriginalName,
       mimeType: req.file.mimetype,
     };
 
@@ -438,16 +512,43 @@ app.delete("/api/media/:id", async (req, res) => {
   }
 });
 
-// 10. 경보 이력 조회 및 확인 처리
+// 10. 경보 이력 조회 및 확인 처리 (기본 오름차순)
 app.get("/api/alerts", async (req, res) => {
   try {
-    const { sensorId = "ALL" } = req.query;
+    const {
+      sensorId = "ALL",
+      from,
+      to,
+      severity = "ALL",
+      metric = "ALL",
+      sort = "asc",
+    } = req.query;
+    const conditions = [];
     const params = [];
-    let whereSql = "";
+    const orderDir = sort === "desc" ? "DESC" : "ASC";
+
     if (sensorId && sensorId !== "ALL") {
       params.push(sensorId);
-      whereSql = "WHERE a.sensor_id = $1";
+      conditions.push(`a.sensor_id = $${params.length}`);
     }
+    if (from) {
+      params.push(from);
+      conditions.push(`a.triggered_at >= $${params.length}::timestamptz`);
+    }
+    if (to) {
+      params.push(to);
+      conditions.push(`a.triggered_at <= $${params.length}::timestamptz`);
+    }
+    if (severity && severity !== "ALL") {
+      params.push(severity);
+      conditions.push(`a.severity = $${params.length}`);
+    }
+    if (metric && metric !== "ALL") {
+      params.push(metric);
+      conditions.push(`a.metric = $${params.length}`);
+    }
+
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
     const { rows } = await pool.query(
       `SELECT
@@ -464,8 +565,8 @@ app.get("/api/alerts", async (req, res) => {
        FROM alert_events a
        JOIN sensors s ON s.sensor_id = a.sensor_id
        ${whereSql}
-       ORDER BY a.triggered_at DESC
-       LIMIT 100;`,
+       ORDER BY a.triggered_at ${orderDir}, a.sensor_id ASC
+       LIMIT 300;`,
       params
     );
 

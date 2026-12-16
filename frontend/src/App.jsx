@@ -26,13 +26,31 @@ const DATE_PRESETS = [
   { label: "겨울 (11~12월)", from: "2025-11-01", to: "2025-12-31" },
 ];
 
+const VALID_TABS = new Set(["charts", "table", "media", "alerts"]);
+
+function getInitialTab() {
+  const params = new URLSearchParams(window.location.search);
+  const fromUrl = params.get("tab");
+  if (fromUrl && VALID_TABS.has(fromUrl)) return fromUrl;
+  const fromStorage = window.localStorage.getItem("dbgraph_active_tab");
+  if (fromStorage && VALID_TABS.has(fromStorage)) return fromStorage;
+  return "charts";
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState("charts");
+  const [activeTab, setActiveTab] = useState(getInitialTab);
   const [sensors, setSensors] = useState([]);
   const [sensorId, setSensorId] = useState("ALL");
   const [fromDate, setFromDate] = useState("2025-01-01");
   const [toDate, setToDate] = useState("2025-12-31");
   const [bucket, setBucket] = useState("day");
+
+  useEffect(() => {
+    window.localStorage.setItem("dbgraph_active_tab", activeTab);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", activeTab);
+    window.history.replaceState(null, "", url.toString());
+  }, [activeTab]);
 
   const [summary, setSummary] = useState(null);
   const [readings, setReadings] = useState([]);
@@ -248,6 +266,7 @@ export default function App() {
         )}
         {activeTab === "table" && (
           <TableView
+            sensors={sensors}
             sensorId={sensorId}
             from={fromIso}
             to={toIso}
@@ -258,7 +277,13 @@ export default function App() {
           <MediaView sensors={sensors} sensorId={sensorId} refreshKey={refreshKey} />
         )}
         {activeTab === "alerts" && (
-          <AlertsView sensorId={sensorId} refreshKey={refreshKey} />
+          <AlertsView
+            sensors={sensors}
+            sensorId={sensorId}
+            from={fromIso}
+            to={toIso}
+            refreshKey={refreshKey}
+          />
         )}
       </main>
     </div>

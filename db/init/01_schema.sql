@@ -85,9 +85,3 @@ VALUES
     ('KR-JEONJU-01', '전주시', '전북특별자치도', 35.8242, 127.1480, 44.0, 'Asia/Seoul', '전주시 대표 기상 관측 지점 (Open-Meteo)'),
     ('KR-GWANGJU-01', '광주시', '광주광역시', 35.1595, 126.8526, 52.0, 'Asia/Seoul', '광주광역시 대표 기상 관측 지점 (Open-Meteo)')
 ON CONFLICT (sensor_id) DO NOTHING;
-
--- 초기 확인용 샘플 미디어 메타데이터 (웹/모바일에서 실제 업로드로 추가·삭제 가능)
-INSERT INTO media_assets (sensor_id, media_type, title, file_url, captured_at, metadata)
-VALUES
-    ('KR-JEONJU-01', 'image', '전주시 현장 스냅샷 (샘플)', '/uploads/sample_jeonju.jpg', NOW() - INTERVAL '1 hour', '{"camera": "CAM-JJ-01"}'::jsonb)
-ON CONFLICT DO NOTHING;

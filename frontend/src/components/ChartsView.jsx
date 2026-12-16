@@ -3,12 +3,12 @@ import { RotateCcw } from "lucide-react";
 import EChartBox from "./EChartBox.jsx";
 
 const CITY_COLORS = {
-  "KR-SEOUL-01": "#38bdf8",
-  "KR-JEONJU-01": "#34d399",
-  "KR-GWANGJU-01": "#fb923c",
+  "KR-SEOUL-01": "#60a5fa",   // 선명한 블루 (서울시)
+  "KR-JEONJU-01": "#facc15",  // 선명한 옐로우 (전주시)
+  "KR-GWANGJU-01": "#f43f5e", // 선명한 코랄 레드 (광주시)
 };
 
-const FALLBACK_COLORS = ["#38bdf8", "#34d399", "#fb923c", "#c084fc", "#facc15"];
+const FALLBACK_COLORS = ["#60a5fa", "#facc15", "#f43f5e", "#c084fc", "#2dd4bf"];
 
 function formatLabel(raw, bucket) {
   if (!raw) return "";
@@ -114,7 +114,7 @@ export default function ChartsView({ readings, bucket, loading }) {
         {
           type: "value",
           name: "기온 (°C)",
-          nameTextStyle: { color: "#38bdf8", fontSize: 11 },
+          nameTextStyle: { color: "#fb923c", fontSize: 11 },
           axisLabel: { color: "#94a3b8", formatter: "{value}°C" },
           splitLine: { lineStyle: { color: "#1e293b" } },
         },
@@ -123,7 +123,7 @@ export default function ChartsView({ readings, bucket, loading }) {
           name: "습도 (%)",
           min: 0,
           max: 100,
-          nameTextStyle: { color: "#34d399", fontSize: 11 },
+          nameTextStyle: { color: "#38bdf8", fontSize: 11 },
           axisLabel: { color: "#94a3b8", formatter: "{value}%" },
           splitLine: { show: false },
         },
@@ -138,8 +138,9 @@ export default function ChartsView({ readings, bucket, loading }) {
           data: grouped.extractMetric(city.id, "temperature_c"),
           showSymbol: false,
           smooth: true,
-          lineStyle: { width: 2, color: "#38bdf8" },
-          areaStyle: { color: "rgba(56, 189, 248, 0.16)" },
+          lineStyle: { width: 2.2, color: "#fb923c" },
+          itemStyle: { color: "#fb923c" },
+          areaStyle: { color: "rgba(251, 146, 60, 0.14)" },
         },
         {
           name: `${city.name} 상대습도 (%)`,
@@ -149,7 +150,8 @@ export default function ChartsView({ readings, bucket, loading }) {
           data: grouped.extractMetric(city.id, "humidity_pct"),
           showSymbol: false,
           smooth: true,
-          lineStyle: { width: 1.5, color: "#34d399" },
+          lineStyle: { width: 1.8, color: "#38bdf8" },
+          itemStyle: { color: "#38bdf8" },
         },
       ],
     };
@@ -181,7 +183,8 @@ export default function ChartsView({ readings, bucket, loading }) {
         sampling: "lttb",
         showSymbol: false,
         smooth: true,
-        lineStyle: { width: 2, color: s.color },
+        emphasis: { focus: "series" },
+        lineStyle: { width: 2.2, color: s.color },
         itemStyle: { color: s.color },
         data: grouped.extractMetric(s.id, "temperature_c"),
       })),
@@ -216,7 +219,8 @@ export default function ChartsView({ readings, bucket, loading }) {
         sampling: "lttb",
         showSymbol: false,
         smooth: true,
-        lineStyle: { width: 1.8, color: s.color },
+        emphasis: { focus: "series" },
+        lineStyle: { width: 2, color: s.color },
         itemStyle: { color: s.color },
         data: grouped.extractMetric(s.id, "humidity_pct"),
       })),
@@ -244,6 +248,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       series: grouped.sensors.map((s) => ({
         name: isMultiCity ? s.name : "강수량 (mm)",
         type: "bar",
+        emphasis: { focus: "series" },
         itemStyle: { color: isMultiCity ? s.color : "#60a5fa", borderRadius: [2, 2, 0, 0] },
         data: grouped.extractMetric(s.id, "precipitation_mm"),
       })),
@@ -275,7 +280,8 @@ export default function ChartsView({ readings, bucket, loading }) {
         sampling: "lttb",
         showSymbol: false,
         smooth: true,
-        lineStyle: { width: 1.7, color: isMultiCity ? s.color : "#facc15" },
+        emphasis: { focus: "series" },
+        lineStyle: { width: 1.9, color: isMultiCity ? s.color : "#facc15" },
         itemStyle: { color: isMultiCity ? s.color : "#facc15" },
         data: grouped.extractMetric(s.id, "wind_speed_ms"),
         ...(idx === 0
@@ -319,7 +325,8 @@ export default function ChartsView({ readings, bucket, loading }) {
         sampling: "lttb",
         showSymbol: false,
         smooth: true,
-        lineStyle: { width: 1.7, color: isMultiCity ? s.color : "#c084fc" },
+        emphasis: { focus: "series" },
+        lineStyle: { width: 1.9, color: isMultiCity ? s.color : "#c084fc" },
         itemStyle: { color: isMultiCity ? s.color : "#c084fc" },
         data: grouped.extractMetric(s.id, "pressure_hpa"),
       })),
