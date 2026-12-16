@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { ArrowDownUp, ChevronLeft, ChevronRight, Download, RotateCcw, Search } from "lucide-react";
-import { api, formatKst } from "../api.js";
+import { api, formatKst, getTodayKstDate } from "../api.js";
 
 function isoToLocalInput(iso) {
   if (!iso) return "";
@@ -146,6 +146,8 @@ export default function TableView({ sensors = [], sensorId, from, to, refreshKey
     URL.revokeObjectURL(url);
   }
 
+  const maxDateTime = `${getTodayKstDate()}T23:59`;
+
   return (
     <section className="panel-card">
       <div className="table-toolbar">
@@ -203,6 +205,8 @@ export default function TableView({ sensors = [], sensorId, from, to, refreshKey
           <input
             type="datetime-local"
             className="date-input"
+            min="2025-01-01T00:00"
+            max={draftTo || maxDateTime}
             value={draftFrom}
             onChange={(e) => setDraftFrom(e.target.value)}
             aria-label="시작 일시"
@@ -211,6 +215,8 @@ export default function TableView({ sensors = [], sensorId, from, to, refreshKey
           <input
             type="datetime-local"
             className="date-input"
+            min={draftFrom || "2025-01-01T00:00"}
+            max={maxDateTime}
             value={draftTo}
             onChange={(e) => setDraftTo(e.target.value)}
             aria-label="종료 일시"

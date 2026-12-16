@@ -12,7 +12,7 @@ import {
   Thermometer,
   Wind,
 } from "lucide-react";
-import { api } from "./api.js";
+import { api, getTodayKstDate } from "./api.js";
 import ChartsView from "./components/ChartsView.jsx";
 import TableView from "./components/TableView.jsx";
 import MediaView from "./components/MediaView.jsx";
@@ -58,6 +58,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
 
+  const todayKst = getTodayKstDate();
   const fromIso = fromDate ? `${fromDate}T00:00:00+09:00` : "";
   const toIso = toDate ? `${toDate}T23:59:59+09:00` : "";
 
@@ -122,6 +123,8 @@ export default function App() {
             <input
               type="date"
               className="date-input"
+              min="2025-01-01"
+              max={toDate || todayKst}
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
               aria-label="시작 날짜"
@@ -130,6 +133,8 @@ export default function App() {
             <input
               type="date"
               className="date-input"
+              min={fromDate || "2025-01-01"}
+              max={todayKst}
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
               aria-label="종료 날짜"

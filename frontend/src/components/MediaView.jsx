@@ -10,7 +10,9 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { api, formatKst } from "../api.js";
+import { api, formatKst, getTodayKstDate } from "../api.js";
+
+const MIN_MEDIA_DATE = "2025-01-01";
 
 function formatSize(bytes) {
   if (!bytes) return "-";
@@ -218,6 +220,7 @@ export default function MediaView({ sensors = [], sensorId, refreshKey }) {
     );
   }
 
+  const todayKst = getTodayKstDate();
   const items = data.media;
   const videoItems = items.filter((item) => item.media_type === "video");
   const imageItems = items.filter((item) => item.media_type === "image");
@@ -334,6 +337,8 @@ export default function MediaView({ sensors = [], sensorId, refreshKey }) {
             <input
               type="date"
               className="date-input"
+              min={MIN_MEDIA_DATE}
+              max={draftTo || todayKst}
               value={draftFrom}
               onClick={openDatePicker}
               onChange={(e) => setDraftFrom(e.target.value)}
@@ -343,6 +348,8 @@ export default function MediaView({ sensors = [], sensorId, refreshKey }) {
             <input
               type="date"
               className="date-input"
+              min={draftFrom || MIN_MEDIA_DATE}
+              max={todayKst}
               value={draftTo}
               onClick={openDatePicker}
               onChange={(e) => setDraftTo(e.target.value)}

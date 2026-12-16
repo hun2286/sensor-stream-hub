@@ -63,3 +63,13 @@ export function formatKst(isoString, includeTime = true) {
       };
   return new Intl.DateTimeFormat("ko-KR", opts).format(d);
 }
+
+export function getTodayKstDate() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  return parts; // "YYYY-MM-DD"
+}
