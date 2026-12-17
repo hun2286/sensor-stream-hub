@@ -10,6 +10,46 @@ const CITY_COLORS = {
 
 const FALLBACK_COLORS = ["#60a5fa", "#facc15", "#f43f5e", "#c084fc", "#2dd4bf"];
 
+function computeAxisBounds(
+  sensors,
+  extractMetric,
+  field,
+  { step = 5, minFloor = null, fallbackMin = 0, fallbackMax = 100 } = {}
+) {
+  let rawMin = Infinity;
+  let rawMax = -Infinity;
+
+  for (const s of sensors) {
+    const arr = extractMetric(s.id, field);
+    for (const v of arr) {
+      if (v === null || v === undefined) continue;
+      const num = Number(v);
+      if (!Number.isFinite(num)) continue;
+      if (num < rawMin) rawMin = num;
+      if (num > rawMax) rawMax = num;
+    }
+  }
+
+  if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) {
+    return { min: fallbackMin, max: fallbackMax };
+  }
+
+  const resolvedStep =
+    typeof step === "function" ? step(rawMin, rawMax) : step;
+
+  let min =
+    minFloor !== null
+      ? minFloor
+      : Math.floor(rawMin / resolvedStep) * resolvedStep;
+  let max = Math.ceil(rawMax / resolvedStep) * resolvedStep;
+
+  if (minFloor === null && rawMin === min) min -= resolvedStep;
+  if (rawMax === max) max += resolvedStep;
+  if (min >= max) max = min + resolvedStep;
+
+  return { min, max };
+}
+
 function formatLabel(raw, bucket) {
   if (!raw) return "";
   const d = new Date(raw);
@@ -99,6 +139,12 @@ export default function ChartsView({ readings, bucket, loading }) {
   const singleTempHumOption = useMemo(() => {
     if (isMultiCity || grouped.sensors.length === 0) return null;
     const city = grouped.sensors[0];
+    const tempBounds = computeAxisBounds(
+      grouped.sensors,
+      grouped.extractMetric,
+      "temperature_c",
+      { step: 5, fallbackMin: -10, fallbackMax: 40 }
+    );
     return {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
@@ -114,6 +160,8 @@ export default function ChartsView({ readings, bucket, loading }) {
         {
           type: "value",
           name: "기온 (°C)",
+          min: tempBounds.min,
+          max: tempBounds.max,
           nameTextStyle: { color: "#fb923c", fontSize: 11 },
           axisLabel: { color: "#94a3b8", formatter: "{value}°C" },
           splitLine: { lineStyle: { color: "#1e293b" } },
@@ -160,6 +208,12 @@ export default function ChartsView({ readings, bucket, loading }) {
   // 다중 도시: 기온 비교 차트
   const multiTempOption = useMemo(() => {
     if (!isMultiCity) return null;
+    const tempBounds = computeAxisBounds(
+      grouped.sensors,
+      grouped.extractMetric,
+      "temperature_c",
+      { step: 5, fallbackMin: -10, fallbackMax: 40 }
+    );
     return {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
@@ -173,6 +227,8 @@ export default function ChartsView({ readings, bucket, loading }) {
       },
       yAxis: {
         type: "value",
+        min: tempBounds.min,
+        max: tempBounds.max,
         axisLabel: { color: "#94a3b8", formatter: "{value}°C" },
         splitLine: { lineStyle: { color: "#1e293b" } },
       },
@@ -227,8 +283,19 @@ export default function ChartsView({ readings, bucket, loading }) {
     };
   }, [grouped, isMultiCity]);
 
-  const precipOption = useMemo(
-    () => ({
+  const precipOption = useMemo(() => {
+    const precipBounds = computeAxisBounds(
+      grouped.sensors,
+      grouped.extractMetric,
+      "precipitation_mm",
+      {
+        minFloor: 0,
+        step: (_, max) => (max <= 5 ? 1 : max <= 20 ? 5 : max <= 100 ? 10 : 20),
+        fallbackMin: 0,
+        fallbackMax: 5,
+      }
+    );
+    return {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
       legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
@@ -242,6 +309,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       yAxis: {
         type: "value",
         min: 0,
+        max: precipBounds.max,
         minInterval: 1,
         axisLabel: { color: "#94a3b8", formatter: "{value} mm" },
         splitLine: { lineStyle: { color: "#1e293b" } },
@@ -254,12 +322,22 @@ export default function ChartsView({ readings, bucket, loading }) {
         itemStyle: { color: isMultiCity ? s.color : "#60a5fa", borderRadius: [2, 2, 0, 0] },
         data: grouped.extractMetric(s.id, "precipitation_mm"),
       })),
-    }),
-    [grouped, isMultiCity, bucket]
-  );
+    };
+  }, [grouped, isMultiCity, bucket]);
 
-  const windOption = useMemo(
-    () => ({
+  const windOption = useMemo(() => {
+    const windBounds = computeAxisBounds(
+      grouped.sensors,
+      grouped.extractMetric,
+      "wind_speed_ms",
+      {
+        minFloor: 0,
+        step: (_, max) => (max <= 15 ? 2 : 5),
+        fallbackMin: 0,
+        fallbackMax: 10,
+      }
+    );
+    return {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
       legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
@@ -273,6 +351,7 @@ export default function ChartsView({ readings, bucket, loading }) {
       yAxis: {
         type: "value",
         min: 0,
+        max: windBounds.max,
         axisLabel: { color: "#94a3b8", formatter: "{value} m/s" },
         splitLine: { lineStyle: { color: "#1e293b" } },
       },
@@ -299,12 +378,17 @@ export default function ChartsView({ readings, bucket, loading }) {
             }
           : {}),
       })),
-    }),
-    [grouped, isMultiCity]
-  );
+    };
+  }, [grouped, isMultiCity]);
 
-  const pressureOption = useMemo(
-    () => ({
+  const pressureOption = useMemo(() => {
+    const pressureBounds = computeAxisBounds(
+      grouped.sensors,
+      grouped.extractMetric,
+      "pressure_hpa",
+      { step: 5, fallbackMin: 990, fallbackMax: 1040 }
+    );
+    return {
       backgroundColor: "transparent",
       tooltip: COMMON_TOOLTIP,
       legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
@@ -317,7 +401,8 @@ export default function ChartsView({ readings, bucket, loading }) {
       },
       yAxis: {
         type: "value",
-        scale: true,
+        min: pressureBounds.min,
+        max: pressureBounds.max,
         axisLabel: { color: "#94a3b8", formatter: "{value} hPa" },
         splitLine: { lineStyle: { color: "#1e293b" } },
       },
@@ -333,9 +418,8 @@ export default function ChartsView({ readings, bucket, loading }) {
         itemStyle: { color: isMultiCity ? s.color : "#c084fc" },
         data: grouped.extractMetric(s.id, "pressure_hpa"),
       })),
-    }),
-    [grouped, isMultiCity]
-  );
+    };
+  }, [grouped, isMultiCity]);
 
   if (loading) {
     return <div className="empty-box">차트 데이터를 불러오는 중입니다...</div>;
