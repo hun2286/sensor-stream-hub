@@ -19,11 +19,11 @@ import MediaView from "./components/MediaView.jsx";
 import AlertsView from "./components/AlertsView.jsx";
 
 const DATE_PRESETS = [
-  { label: "2025년 전체 (1년)", from: "2025-01-01", to: "2025-12-31" },
-  { label: "상반기 (1~6월)", from: "2025-01-01", to: "2025-06-30" },
-  { label: "하반기 (7~12월)", from: "2025-07-01", to: "2025-12-31" },
-  { label: "여름 (6~8월)", from: "2025-06-01", to: "2025-08-31" },
-  { label: "겨울 (11~12월)", from: "2025-11-01", to: "2025-12-31" },
+  { label: "2025년 전체", from: "2025-01-01", to: "2025-12-31" },
+  { label: "1분기 (1~3월)", from: "2025-01-01", to: "2025-03-31" },
+  { label: "2분기 (4~6월)", from: "2025-04-01", to: "2025-06-30" },
+  { label: "3분기 (7~9월)", from: "2025-07-01", to: "2025-09-30" },
+  { label: "4분기 (10~12월)", from: "2025-10-01", to: "2025-12-31" },
 ];
 
 const VALID_TABS = new Set(["charts", "table", "media", "alerts"]);
