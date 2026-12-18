@@ -156,6 +156,7 @@ export default function App() {
     setSelectedYear(year);
     setFromDate(`${year}-01-01`);
     setToDate(year === currentYear ? todayKst : `${year}-12-31`);
+    setBucket("day");
   }
 
   const loadSensors = useCallback(() => {
@@ -390,6 +391,7 @@ export default function App() {
             onClick={() => {
               setFromDate(p.from);
               setToDate(p.to);
+              setBucket("day");
             }}
           >
             {p.label}
