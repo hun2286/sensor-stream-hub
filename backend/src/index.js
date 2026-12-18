@@ -17,7 +17,9 @@ const ROOT_DIR = path.resolve(__dirname, "..", "..");
 dotenv.config({ path: path.resolve(ROOT_DIR, ".env") });
 
 const UPLOADS_DIR = path.resolve(__dirname, "..", "uploads");
+const THUMBS_DIR = path.join(UPLOADS_DIR, "thumbs");
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(THUMBS_DIR, { recursive: true });
 
 const app = express();
 const PORT = Number(process.env.API_PORT || 4000);
@@ -71,6 +73,66 @@ async function transcodeToMp4(inputPath, outputPath) {
     ],
     { timeout: 120000 }
   );
+}
+
+async function probeVideoDuration(videoPath) {
+  if (!ffmpegPath) return null;
+  try {
+    await execFileAsync(ffmpegPath, ["-i", videoPath], { timeout: 15000 });
+    return null;
+  } catch (err) {
+    const stderr = String(err?.stderr || "");
+    const match = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+    if (!match) return null;
+    const total = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+    return Number.isFinite(total) && total > 0 ? Math.max(1, Math.round(total)) : null;
+  }
+}
+
+async function generateVideoThumbnail(videoPath, thumbPath, durationSec) {
+  if (!ffmpegPath) return false;
+  const seekSec =
+    durationSec && durationSec >= 2
+      ? "1"
+      : durationSec && durationSec > 0
+        ? (durationSec * 0.25).toFixed(2)
+        : "0";
+
+  const runCapture = async (ss) => {
+    await execFileAsync(
+      ffmpegPath,
+      [
+        "-y",
+        "-ss",
+        ss,
+        "-i",
+        videoPath,
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale='min(640,iw)':-2",
+        "-q:v",
+        "4",
+        thumbPath,
+      ],
+      { timeout: 30000 }
+    );
+    return fs.existsSync(thumbPath) && fs.statSync(thumbPath).size > 0;
+  };
+
+  try {
+    if (await runCapture(seekSec)) return true;
+  } catch {
+    // 첫 시도가 실패하면 0초 지점으로 폴백
+  }
+  if (seekSec !== "0") {
+    try {
+      return await runCapture("0");
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 const storage = multer.diskStorage({
@@ -580,20 +642,35 @@ app.post("/api/media", upload.single("file"), async (req, res) => {
       }
     }
 
+    let thumbnailUrl = null;
+    let durationSec = null;
+
+    if (mediaType === "video") {
+      const finalVideoPath = path.join(UPLOADS_DIR, finalFilename);
+      durationSec = await probeVideoDuration(finalVideoPath);
+      const thumbName = `${path.parse(finalFilename).name}.jpg`;
+      const thumbPath = path.join(THUMBS_DIR, thumbName);
+      const ok = await generateVideoThumbnail(finalVideoPath, thumbPath, durationSec);
+      if (ok) {
+        thumbnailUrl = `/uploads/thumbs/${thumbName}`;
+      }
+    }
+
     const fileUrl = `/uploads/${finalFilename}`;
     const metadata = {
       originalName: decodedOriginalName,
       mimeType: finalMime,
       ...(converted ? { autoConvertedFrom: ext.replace(".", "") } : {}),
+      ...(durationSec ? { durationSec } : {}),
     };
 
     const { rows } = await pool.query(
       `INSERT INTO media_assets (
-         sensor_id, media_type, title, file_url, file_size_bytes, metadata
+         sensor_id, media_type, title, file_url, thumbnail_url, file_size_bytes, metadata
        )
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
        RETURNING *;`,
-      [sensorId, mediaType, title, fileUrl, finalSize, JSON.stringify(metadata)]
+      [sensorId, mediaType, title, fileUrl, thumbnailUrl, finalSize, JSON.stringify(metadata)]
     );
 
     res.status(201).json({ ok: true, converted, item: rows[0] });
@@ -611,7 +688,7 @@ app.delete("/api/media/:id", async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `DELETE FROM media_assets WHERE id = $1 RETURNING file_url;`,
+      `DELETE FROM media_assets WHERE id = $1 RETURNING file_url, thumbnail_url;`,
       [id]
     );
     if (rows.length === 0) {
@@ -623,6 +700,14 @@ app.delete("/api/media/:id", async (req, res) => {
       const targetPath = path.join(UPLOADS_DIR, path.basename(fileUrl));
       if (fs.existsSync(targetPath)) {
         fs.unlinkSync(targetPath);
+      }
+    }
+
+    const thumbnailUrl = rows[0].thumbnail_url || "";
+    if (thumbnailUrl.startsWith("/uploads/thumbs/")) {
+      const thumbPath = path.join(THUMBS_DIR, path.basename(thumbnailUrl));
+      if (fs.existsSync(thumbPath)) {
+        fs.unlinkSync(thumbPath);
       }
     }
 

@@ -5,10 +5,12 @@ import {
   ChevronRight,
   Film,
   Image as ImageIcon,
+  Play,
   RotateCcw,
   Search,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { api, formatKst, getTodayKstDate } from "../api.js";
 
@@ -19,6 +21,18 @@ function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDuration(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const total = Math.round(n);
+  const hours = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const pad = (v) => String(v).padStart(2, "0");
+  if (hours > 0) return `${hours}:${pad(mins)}:${pad(secs)}`;
+  return `${mins}:${pad(secs)}`;
 }
 
 function dateInputToKstIso(val, isEnd = false) {
@@ -59,9 +73,18 @@ export default function MediaView({ sensors = [], sensorId, refreshKey }) {
   const [error, setError] = useState("");
   const [uploadSensorId, setUploadSensorId] = useState("KR-JEONJU-01");
   const [title, setTitle] = useState("");
-  const [previewImg, setPreviewImg] = useState(null);
+  const [previewMedia, setPreviewMedia] = useState(null);
   const [localRefresh, setLocalRefresh] = useState(0);
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!previewMedia) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setPreviewMedia(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewMedia]);
 
   // 상단 글로벌 도시 선택 변경 시 동기화
   useEffect(() => {
@@ -169,24 +192,46 @@ export default function MediaView({ sensors = [], sensorId, refreshKey }) {
   }
 
   function renderCard(item) {
+    const durationText =
+      item.media_type === "video" ? formatDuration(item.metadata?.durationSec) : "";
+
     return (
       <article key={item.id} className="media-card">
         <div className="media-preview">
           {item.media_type === "video" ? (
-            <video
-              src={item.file_url}
-              controls
-              playsInline
-              preload="metadata"
-              className="media-video"
-            />
+            <button
+              type="button"
+              className="video-thumb-btn"
+              onClick={() => setPreviewMedia(item)}
+              aria-label={`${item.title} 영상 재생`}
+            >
+              {item.thumbnail_url ? (
+                <img
+                  src={item.thumbnail_url}
+                  alt={item.title}
+                  loading="lazy"
+                  className="media-img"
+                />
+              ) : (
+                <div className="video-thumb-fallback">
+                  <Film size={32} />
+                  <span>미리보기 없음</span>
+                </div>
+              )}
+              <span className="video-play-overlay" aria-hidden="true">
+                <Play size={24} fill="currentColor" />
+              </span>
+              {durationText && (
+                <span className="video-duration-badge">{durationText}</span>
+              )}
+            </button>
           ) : (
             <img
               src={item.file_url}
               alt={item.title}
               loading="lazy"
               className="media-img"
-              onClick={() => setPreviewImg(item)}
+              onClick={() => setPreviewMedia(item)}
               onError={(e) => {
                 e.currentTarget.style.display = "none";
               }}
@@ -430,12 +475,55 @@ export default function MediaView({ sensors = [], sensorId, refreshKey }) {
         </div>
       </section>
 
-      {previewImg && (
-        <div className="modal-backdrop" onClick={() => setPreviewImg(null)}>
+      {previewMedia && (
+        <div className="modal-backdrop" onClick={() => setPreviewMedia(null)}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <img src={previewImg.file_url} alt={previewImg.title} />
+            <div className="modal-header">
+              <div className="modal-title-group">
+                <span className={`media-badge ${previewMedia.media_type}`}>
+                  {previewMedia.media_type === "video" ? (
+                    <Film size={12} />
+                  ) : (
+                    <ImageIcon size={12} />
+                  )}
+                  {previewMedia.media_type === "video" ? "비디오" : "사진"}
+                </span>
+                <strong>{previewMedia.title}</strong>
+              </div>
+              <button
+                type="button"
+                className="icon-btn modal-close-btn"
+                onClick={() => setPreviewMedia(null)}
+                aria-label="닫기"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {previewMedia.media_type === "video" ? (
+              <video
+                src={previewMedia.file_url}
+                poster={previewMedia.thumbnail_url || undefined}
+                controls
+                autoPlay
+                playsInline
+                className="modal-video"
+              />
+            ) : (
+              <img src={previewMedia.file_url} alt={previewMedia.title} />
+            )}
+
             <div className="modal-caption">
-              <strong>{previewImg.title}</strong> ({previewImg.sensor_name})
+              <span>{previewMedia.sensor_name}</span>
+              <span className="muted"> · {formatSize(previewMedia.file_size_bytes)}</span>
+              {previewMedia.media_type === "video" &&
+                formatDuration(previewMedia.metadata?.durationSec) && (
+                  <span className="muted">
+                    {" "}
+                    · {formatDuration(previewMedia.metadata?.durationSec)}
+                  </span>
+                )}
+              <span className="muted"> · {formatKst(previewMedia.captured_at)}</span>
             </div>
           </div>
         </div>
