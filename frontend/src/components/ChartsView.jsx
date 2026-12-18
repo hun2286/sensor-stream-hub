@@ -108,17 +108,27 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
 
     let hasSubHourly = false;
     const daySet = new Set();
-    if (bucket !== "day") {
-      for (const r of readings) {
-        const d = new Date(r.recorded_at || r.time_kst);
-        if (Number.isNaN(d.getTime())) continue;
-        const kst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+    const yearSet = new Set();
+    for (const r of readings) {
+      const d = new Date(r.recorded_at || r.time_kst);
+      if (Number.isNaN(d.getTime())) continue;
+      const kst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+      yearSet.add(kst.getUTCFullYear());
+      if (bucket !== "day") {
         if (kst.getUTCMinutes() !== 0 || kst.getUTCSeconds() !== 0) {
           hasSubHourly = true;
         }
         daySet.add(`${kst.getUTCFullYear()}-${kst.getUTCMonth()}-${kst.getUTCDate()}`);
       }
     }
+    const years = Array.from(yearSet).sort((a, b) => a - b);
+    const singleYear = years.length <= 1;
+    const yearBadge =
+      years.length === 0
+        ? ""
+        : years.length === 1
+          ? `${years[0]}년`
+          : `${years[0]}~${years[years.length - 1]}년`;
     const labelOpts = { hasSubHourly, singleDay: daySet.size <= 1 };
 
     for (const r of readings) {
@@ -150,10 +160,31 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
       });
     }
 
-    return { labels, sensors, extractMetric };
+    return { labels, sensors, extractMetric, singleYear, yearBadge };
   }, [readings, bucket]);
 
   const isMultiCity = grouped.sensors.length > 1;
+  const bucketLabel = bucket === "day" ? "일별 평균" : "시간별 관측";
+  const periodBadge = grouped.yearBadge ? `${grouped.yearBadge} · ${bucketLabel}` : bucketLabel;
+
+  const xAxisConfig = useMemo(
+    () => ({
+      type: "category",
+      data: grouped.labels,
+      axisLabel: {
+        color: "#94a3b8",
+        fontSize: 11,
+        formatter: (val) => {
+          if (bucket !== "day" || !val || val.length < 10) return val;
+          return grouped.singleYear
+            ? val.slice(5).replace("-", "/")
+            : val.slice(2).replaceAll("-", "/");
+        },
+      },
+      axisLine: { lineStyle: { color: "#334155" } },
+    }),
+    [grouped.labels, grouped.singleYear, bucket]
+  );
 
   // 단일 도시: 기온 + 상대습도 복합 차트
   const singleTempHumOption = useMemo(() => {
@@ -170,12 +201,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
       tooltip: COMMON_TOOLTIP,
       legend: { top: 0, textStyle: { color: "#cbd5e1" } },
       grid: { left: 14, right: 16, top: 40, bottom: 52, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: grouped.labels,
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#334155" } },
-      },
+      xAxis: xAxisConfig,
       yAxis: [
         {
           type: "value",
@@ -225,7 +251,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
         },
       ],
     };
-  }, [grouped, isMultiCity]);
+  }, [grouped, isMultiCity, xAxisConfig]);
 
   // 다중 도시: 기온 비교 차트
   const multiTempOption = useMemo(() => {
@@ -241,12 +267,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
       tooltip: COMMON_TOOLTIP,
       legend: { top: 0, textStyle: { color: "#cbd5e1" } },
       grid: { left: 14, right: 18, top: 38, bottom: 52, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: grouped.labels,
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#334155" } },
-      },
+      xAxis: xAxisConfig,
       yAxis: {
         type: "value",
         min: tempBounds.min,
@@ -267,7 +288,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
         data: grouped.extractMetric(s.id, "temperature_c"),
       })),
     };
-  }, [grouped, isMultiCity]);
+  }, [grouped, isMultiCity, xAxisConfig]);
 
   // 다중 도시: 상대습도 비교 차트
   const multiHumOption = useMemo(() => {
@@ -277,12 +298,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
       tooltip: COMMON_TOOLTIP,
       legend: { top: 0, textStyle: { color: "#cbd5e1" } },
       grid: { left: 14, right: 18, top: 38, bottom: 52, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: grouped.labels,
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#334155" } },
-      },
+      xAxis: xAxisConfig,
       yAxis: {
         type: "value",
         min: 0,
@@ -303,7 +319,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
         data: grouped.extractMetric(s.id, "humidity_pct"),
       })),
     };
-  }, [grouped, isMultiCity]);
+  }, [grouped, isMultiCity, xAxisConfig]);
 
   const precipOption = useMemo(() => {
     const precipBounds = computeAxisBounds(
@@ -322,12 +338,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
       tooltip: COMMON_TOOLTIP,
       legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
       grid: { left: 14, right: 16, top: isMultiCity ? 36 : 20, bottom: 52, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: grouped.labels,
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#334155" } },
-      },
+      xAxis: xAxisConfig,
       yAxis: {
         type: "value",
         min: 0,
@@ -345,7 +356,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
         data: grouped.extractMetric(s.id, "precipitation_mm"),
       })),
     };
-  }, [grouped, isMultiCity, bucket]);
+  }, [grouped, isMultiCity, bucket, xAxisConfig]);
 
   const windOption = useMemo(() => {
     const windBounds = computeAxisBounds(
@@ -364,12 +375,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
       tooltip: COMMON_TOOLTIP,
       legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
       grid: { left: 14, right: 16, top: isMultiCity ? 36 : 20, bottom: 52, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: grouped.labels,
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#334155" } },
-      },
+      xAxis: xAxisConfig,
       yAxis: {
         type: "value",
         min: 0,
@@ -401,7 +407,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
           : {}),
       })),
     };
-  }, [grouped, isMultiCity]);
+  }, [grouped, isMultiCity, xAxisConfig]);
 
   const pressureOption = useMemo(() => {
     const pressureBounds = computeAxisBounds(
@@ -415,12 +421,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
       tooltip: COMMON_TOOLTIP,
       legend: isMultiCity ? { top: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } } : undefined,
       grid: { left: 14, right: 16, top: isMultiCity ? 36 : 20, bottom: 52, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: grouped.labels,
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#334155" } },
-      },
+      xAxis: xAxisConfig,
       yAxis: {
         type: "value",
         min: pressureBounds.min,
@@ -441,7 +442,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
         data: grouped.extractMetric(s.id, "pressure_hpa"),
       })),
     };
-  }, [grouped, isMultiCity]);
+  }, [grouped, isMultiCity, xAxisConfig]);
 
   if (loading) {
     return <div className="empty-box">차트 데이터를 불러오는 중입니다...</div>;
@@ -468,7 +469,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
           <section className="panel-card">
             <div className="panel-header">
               <h3>도시별 기온 비교 (°C)</h3>
-              <span className="badge">{bucket === "day" ? "일별 평균" : "시간별 관측"}</span>
+              <span className="badge">{periodBadge}</span>
             </div>
             <EChartBox option={multiTempOption} height={340} resetSignal={resetSignal} scopeKey={scopeKey} />
           </section>
@@ -476,7 +477,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
           <section className="panel-card">
             <div className="panel-header">
               <h3>도시별 상대습도 비교 (%)</h3>
-              <span className="badge">{bucket === "day" ? "일별 평균" : "시간별 관측"}</span>
+              <span className="badge">{periodBadge}</span>
             </div>
             <EChartBox option={multiHumOption} height={340} resetSignal={resetSignal} scopeKey={scopeKey} />
           </section>
@@ -485,7 +486,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
         <section className="panel-card">
           <div className="panel-header">
             <h3>{grouped.sensors[0]?.name} 기온 (°C) 및 상대습도 (%) 추이</h3>
-            <span className="badge">{bucket === "day" ? "일별 평균" : "시간별 관측"}</span>
+            <span className="badge">{periodBadge}</span>
           </div>
           <EChartBox option={singleTempHumOption} height={360} resetSignal={resetSignal} scopeKey={scopeKey} />
         </section>
@@ -495,6 +496,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
         <section className="panel-card">
           <div className="panel-header">
             <h3>{bucket === "day" ? "강수량 (일별 합계, mm)" : "강수량 (시간당, mm/h)"}</h3>
+            {grouped.yearBadge && <span className="badge">{grouped.yearBadge}</span>}
           </div>
           <EChartBox option={precipOption} height={280} resetSignal={resetSignal} scopeKey={scopeKey} />
         </section>
@@ -502,6 +504,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
         <section className="panel-card">
           <div className="panel-header">
             <h3>풍속 (m/s)</h3>
+            {grouped.yearBadge && <span className="badge">{grouped.yearBadge}</span>}
           </div>
           <EChartBox option={windOption} height={280} resetSignal={resetSignal} scopeKey={scopeKey} />
         </section>
@@ -509,6 +512,7 @@ export default function ChartsView({ readings, bucket, loading, scopeKey = "" })
         <section className="panel-card">
           <div className="panel-header">
             <h3>지표 기압 (hPa)</h3>
+            {grouped.yearBadge && <span className="badge">{grouped.yearBadge}</span>}
           </div>
           <EChartBox option={pressureOption} height={280} resetSignal={resetSignal} scopeKey={scopeKey} />
         </section>
