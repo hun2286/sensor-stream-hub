@@ -68,8 +68,17 @@ uv run --project data-pipeline python data-pipeline\import_excel_to_db.py --file
 # 적재된 실제 기상 데이터에서 폭염·한파·호우·강풍 경보 자동 추출 (alert_events)
 uv run --project data-pipeline python data-pipeline\generate_alerts.py
 
-# 실시간 센서 송출 시뮬레이터 (5초마다 백엔드 API로 전송 + 이상치 경보 생성, 종료: Ctrl+C)
+# Open-Meteo 실제 현재 날씨 1회 즉시 수집 (오늘 00시~현재 정시 서울·전주·광주 실제 기상 적재)
+uv run --project data-pipeline python data-pipeline\fetch_realtime_weather.py --once
+
+# Open-Meteo 실제 현재 날씨 1시간마다 자동 수집 (종료: Ctrl+C)
+uv run --project data-pipeline python data-pipeline\fetch_realtime_weather.py --interval 3600
+
+# 실시간 센서 송출 시뮬레이터 (5초마다 가짜 테스트 데이터 전송 + 이상치 경보 생성, 종료: Ctrl+C)
 uv run --project data-pipeline python data-pipeline\simulate_realtime.py --mode api --interval 5
+
+# 실시간 시뮬레이터 테스트 데이터·경보만 깔끔하게 삭제 (2025년 실제 데이터 보존)
+uv run --project data-pipeline python data-pipeline\simulate_realtime.py --cleanup
 
 
 [5] DB 조회 / 사용량 / 포트 확인

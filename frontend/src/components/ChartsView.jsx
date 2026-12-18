@@ -50,7 +50,7 @@ function computeAxisBounds(
   return { min, max };
 }
 
-function formatLabel(raw, bucket) {
+function formatLabel(raw, bucket, { hasSubHourly = false, singleDay = false } = {}) {
   if (!raw) return "";
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return String(raw).slice(0, 16);
@@ -62,6 +62,11 @@ function formatLabel(raw, bucket) {
     return `${kst.getUTCFullYear()}-${mm}-${dd}`;
   }
   const hh = pad(kst.getUTCHours());
+  if (hasSubHourly) {
+    const mi = pad(kst.getUTCMinutes());
+    const ss = pad(kst.getUTCSeconds());
+    return singleDay ? `${hh}:${mi}:${ss}` : `${mm}/${dd} ${hh}:${mi}:${ss}`;
+  }
   return `${mm}/${dd} ${hh}:00`;
 }
 
@@ -93,7 +98,7 @@ const COMMON_DATA_ZOOM = [
   },
 ];
 
-export default function ChartsView({ readings, bucket, loading }) {
+export default function ChartsView({ readings, bucket, loading, scopeKey = "" }) {
   const [resetSignal, setResetSignal] = useState(0);
 
   const grouped = useMemo(() => {
@@ -101,9 +106,24 @@ export default function ChartsView({ readings, bucket, loading }) {
     const sensorMeta = new Map();
     const bySensorTime = new Map();
 
+    let hasSubHourly = false;
+    const daySet = new Set();
+    if (bucket !== "day") {
+      for (const r of readings) {
+        const d = new Date(r.recorded_at || r.time_kst);
+        if (Number.isNaN(d.getTime())) continue;
+        const kst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
+        if (kst.getUTCMinutes() !== 0 || kst.getUTCSeconds() !== 0) {
+          hasSubHourly = true;
+        }
+        daySet.add(`${kst.getUTCFullYear()}-${kst.getUTCMonth()}-${kst.getUTCDate()}`);
+      }
+    }
+    const labelOpts = { hasSubHourly, singleDay: daySet.size <= 1 };
+
     for (const r of readings) {
       const rawTime = r.recorded_at || r.time_kst;
-      const label = formatLabel(rawTime, bucket);
+      const label = formatLabel(rawTime, bucket, labelOpts);
       timeKeySet.add(label);
 
       if (!sensorMeta.has(r.sensor_id)) {
@@ -448,7 +468,7 @@ export default function ChartsView({ readings, bucket, loading }) {
               <h3>도시별 기온 비교 (°C)</h3>
               <span className="badge">{bucket === "day" ? "일별 평균" : "시간별 관측"}</span>
             </div>
-            <EChartBox option={multiTempOption} height={340} resetSignal={resetSignal} />
+            <EChartBox option={multiTempOption} height={340} resetSignal={resetSignal} scopeKey={scopeKey} />
           </section>
 
           <section className="panel-card">
@@ -456,7 +476,7 @@ export default function ChartsView({ readings, bucket, loading }) {
               <h3>도시별 상대습도 비교 (%)</h3>
               <span className="badge">{bucket === "day" ? "일별 평균" : "시간별 관측"}</span>
             </div>
-            <EChartBox option={multiHumOption} height={340} resetSignal={resetSignal} />
+            <EChartBox option={multiHumOption} height={340} resetSignal={resetSignal} scopeKey={scopeKey} />
           </section>
         </div>
       ) : (
@@ -465,7 +485,7 @@ export default function ChartsView({ readings, bucket, loading }) {
             <h3>{grouped.sensors[0]?.name} 기온 (°C) 및 상대습도 (%) 추이</h3>
             <span className="badge">{bucket === "day" ? "일별 평균" : "시간별 관측"}</span>
           </div>
-          <EChartBox option={singleTempHumOption} height={360} resetSignal={resetSignal} />
+          <EChartBox option={singleTempHumOption} height={360} resetSignal={resetSignal} scopeKey={scopeKey} />
         </section>
       )}
 
@@ -474,21 +494,21 @@ export default function ChartsView({ readings, bucket, loading }) {
           <div className="panel-header">
             <h3>{bucket === "day" ? "강수량 (일별 합계, mm)" : "강수량 (시간당, mm/h)"}</h3>
           </div>
-          <EChartBox option={precipOption} height={280} resetSignal={resetSignal} />
+          <EChartBox option={precipOption} height={280} resetSignal={resetSignal} scopeKey={scopeKey} />
         </section>
 
         <section className="panel-card">
           <div className="panel-header">
             <h3>풍속 (m/s)</h3>
           </div>
-          <EChartBox option={windOption} height={280} resetSignal={resetSignal} />
+          <EChartBox option={windOption} height={280} resetSignal={resetSignal} scopeKey={scopeKey} />
         </section>
 
         <section className="panel-card">
           <div className="panel-header">
             <h3>지표 기압 (hPa)</h3>
           </div>
-          <EChartBox option={pressureOption} height={280} resetSignal={resetSignal} />
+          <EChartBox option={pressureOption} height={280} resetSignal={resetSignal} scopeKey={scopeKey} />
         </section>
       </div>
     </div>

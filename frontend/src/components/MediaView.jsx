@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowDownUp,
+  CalendarRange,
   ChevronLeft,
   ChevronRight,
   Film,
@@ -48,7 +49,13 @@ function openDatePicker(e) {
   }
 }
 
-export default function MediaView({ sensors = [], sensorId, refreshKey }) {
+export default function MediaView({
+  sensors = [],
+  sensorId,
+  globalFromDate = "",
+  globalToDate = "",
+  refreshKey,
+}) {
   const [data, setData] = useState({ media: [], total: 0, totalPages: 1 });
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [sort, setSort] = useState("desc");
@@ -142,6 +149,19 @@ export default function MediaView({ sensors = [], sensorId, refreshKey }) {
       to: dateInputToKstIso(draftTo, true),
       q: draftQuery.trim(),
     });
+  }
+
+  function handleApplyGlobalRange() {
+    setDraftSensorId(sensorId);
+    setDraftFrom(globalFromDate || "");
+    setDraftTo(globalToDate || "");
+    setPage(1);
+    setApplied((prev) => ({
+      ...prev,
+      sensorId,
+      from: dateInputToKstIso(globalFromDate, false),
+      to: dateInputToKstIso(globalToDate, true),
+    }));
   }
 
   function handleResetFilter() {
@@ -415,6 +435,15 @@ export default function MediaView({ sensors = [], sensorId, refreshKey }) {
           </div>
 
           <div className="range-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleApplyGlobalRange}
+              disabled={!globalFromDate && !globalToDate}
+              title={`상단 선택 기간(${globalFromDate || "-"} ~ ${globalToDate || "-"})을 갤러리에 적용합니다`}
+            >
+              <CalendarRange size={14} /> 상단 기간 적용
+            </button>
             <button type="submit" className="btn-primary">
               <Search size={14} /> 조회
             </button>

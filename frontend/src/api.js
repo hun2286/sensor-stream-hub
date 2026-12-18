@@ -35,16 +35,29 @@ export const api = {
       method: "DELETE",
     }),
   alerts: (params) => requestJson(`/api/alerts${toQuery(params)}`),
+  alertsSummary: (params) => requestJson(`/api/alerts/summary${toQuery(params)}`),
   ackAlert: (id) =>
     requestJson(`/api/alerts/${id}/ack`, {
       method: "PATCH",
     }),
+  ackAllAlerts: (body) =>
+    requestJson("/api/alerts/ack-all", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    }),
+  syncWeather: () =>
+    requestJson("/api/weather/sync", {
+      method: "POST",
+    }),
+  weatherSyncStatus: () => requestJson("/api/weather/sync/status"),
 };
 
 export function formatKst(isoString, includeTime = true) {
   if (!isoString) return "-";
   const d = new Date(isoString);
   if (Number.isNaN(d.getTime())) return String(isoString);
+  const hasSeconds = d.getUTCSeconds() !== 0;
   const opts = includeTime
     ? {
         timeZone: "Asia/Seoul",
@@ -53,6 +66,7 @@ export function formatKst(isoString, includeTime = true) {
         day: "2-digit",
         hour: "2-digit",
         minute: "2-digit",
+        ...(hasSeconds ? { second: "2-digit" } : {}),
         hour12: false,
       }
     : {

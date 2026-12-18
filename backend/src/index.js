@@ -9,6 +9,11 @@ import express from "express";
 import ffmpegPath from "ffmpeg-static";
 import multer from "multer";
 import { pool } from "./db.js";
+import {
+  getWeatherSyncStatus,
+  startWeatherAutoSync,
+  syncRealtimeWeather,
+} from "./weatherSync.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -163,6 +168,8 @@ const upload = multer({
 // 실시간 수신 시 자동 경보 판정 기준 (generate_alerts.py와 통일)
 function evaluateAlertRules(r) {
   const alerts = [];
+  const tag = r.source === "simulator" ? "[시뮬레이터] " : "";
+  const cityLabel = r.sensor_name || r.sensor_id;
   if (typeof r.temperature_c === "number" && r.temperature_c >= 33.0) {
     const isCritical = r.temperature_c >= 35.0;
     alerts.push({
@@ -170,7 +177,7 @@ function evaluateAlertRules(r) {
       value: r.temperature_c,
       threshold: isCritical ? 35.0 : 33.0,
       severity: isCritical ? "CRITICAL" : "WARNING",
-      message: `[${r.sensor_id}] ${isCritical ? "폭염 경보" : "폭염 주의"} (기온 ${r.temperature_c}°C)`,
+      message: `${tag}${cityLabel} ${isCritical ? "폭염 경보" : "폭염 주의"} (기온 ${r.temperature_c}°C)`,
     });
   }
   if (typeof r.temperature_c === "number" && r.temperature_c <= -10.0) {
@@ -180,7 +187,7 @@ function evaluateAlertRules(r) {
       value: r.temperature_c,
       threshold: isCritical ? -12.0 : -10.0,
       severity: isCritical ? "CRITICAL" : "WARNING",
-      message: `[${r.sensor_id}] ${isCritical ? "한파 경보" : "한파 주의"} (기온 ${r.temperature_c}°C)`,
+      message: `${tag}${cityLabel} ${isCritical ? "한파 경보" : "한파 주의"} (기온 ${r.temperature_c}°C)`,
     });
   }
   if (typeof r.precipitation_mm === "number" && r.precipitation_mm >= 10.0) {
@@ -190,7 +197,7 @@ function evaluateAlertRules(r) {
       value: r.precipitation_mm,
       threshold: isCritical ? 15.0 : 10.0,
       severity: isCritical ? "CRITICAL" : "WARNING",
-      message: `[${r.sensor_id}] ${isCritical ? "호우 경보" : "호우 주의"} (강수량 ${r.precipitation_mm}mm/h)`,
+      message: `${tag}${cityLabel} ${isCritical ? "호우 경보" : "호우 주의"} (강수량 ${r.precipitation_mm}mm/h)`,
     });
   }
   if (typeof r.wind_speed_ms === "number" && r.wind_speed_ms >= 10.0) {
@@ -200,7 +207,7 @@ function evaluateAlertRules(r) {
       value: r.wind_speed_ms,
       threshold: isCritical ? 14.0 : 10.0,
       severity: isCritical ? "CRITICAL" : "WARNING",
-      message: `[${r.sensor_id}] ${isCritical ? "강풍 경보" : "강풍 주의"} (풍속 ${r.wind_speed_ms}m/s)`,
+      message: `${tag}${cityLabel} ${isCritical ? "강풍 경보" : "강풍 주의"} (풍속 ${r.wind_speed_ms}m/s)`,
     });
   }
   return alerts;
@@ -349,7 +356,7 @@ app.get("/api/readings", async (req, res) => {
        JOIN sensors s ON s.sensor_id = r.sensor_id
        ${whereSql}
        ORDER BY r.recorded_at ASC, r.sensor_id ASC
-       LIMIT 40000;`,
+       LIMIT 80000;`,
       params
     );
 
@@ -717,7 +724,62 @@ app.delete("/api/media/:id", async (req, res) => {
   }
 });
 
-// 10. 경보 이력 조회 및 확인 처리 (기본 오름차순)
+// 10. 경보 이력 조회, 미확인 요약 및 확인 처리 (기본 오름차순)
+function buildAlertFilters({ sensorId = "ALL", from, to, severity = "ALL", metric = "ALL" }, alias = "a") {
+  const col = (name) => (alias ? `${alias}.${name}` : name);
+  const conditions = [];
+  const params = [];
+
+  if (sensorId && sensorId !== "ALL") {
+    params.push(sensorId);
+    conditions.push(`${col("sensor_id")} = $${params.length}`);
+  }
+  if (from) {
+    params.push(from);
+    conditions.push(`${col("triggered_at")} >= $${params.length}::timestamptz`);
+  }
+  if (to) {
+    params.push(to);
+    conditions.push(`${col("triggered_at")} <= $${params.length}::timestamptz`);
+  }
+  if (severity && severity !== "ALL") {
+    params.push(severity);
+    conditions.push(`${col("severity")} = $${params.length}`);
+  }
+  if (metric && metric !== "ALL") {
+    params.push(metric);
+    conditions.push(`${col("metric")} = $${params.length}`);
+  }
+
+  return { conditions, params };
+}
+
+app.get("/api/alerts/summary", async (req, res) => {
+  try {
+    const { sensorId = "ALL", from, to } = req.query;
+    const { conditions, params } = buildAlertFilters({ sensorId, from, to }, "a");
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const { rows } = await pool.query(
+      `SELECT
+         COUNT(*)::int AS total,
+         COUNT(*) FILTER (WHERE a.acknowledged = FALSE)::int AS unacknowledged,
+         COUNT(*) FILTER (WHERE a.acknowledged = FALSE AND a.severity = 'CRITICAL')::int AS critical_unacknowledged
+       FROM alert_events a
+       ${whereSql};`,
+      params
+    );
+
+    res.json({
+      total: rows[0]?.total ?? 0,
+      unacknowledged: rows[0]?.unacknowledged ?? 0,
+      criticalUnacknowledged: rows[0]?.critical_unacknowledged ?? 0,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("/api/alerts", async (req, res) => {
   try {
     const {
@@ -728,31 +790,8 @@ app.get("/api/alerts", async (req, res) => {
       metric = "ALL",
       sort = "asc",
     } = req.query;
-    const conditions = [];
-    const params = [];
     const orderDir = sort === "desc" ? "DESC" : "ASC";
-
-    if (sensorId && sensorId !== "ALL") {
-      params.push(sensorId);
-      conditions.push(`a.sensor_id = $${params.length}`);
-    }
-    if (from) {
-      params.push(from);
-      conditions.push(`a.triggered_at >= $${params.length}::timestamptz`);
-    }
-    if (to) {
-      params.push(to);
-      conditions.push(`a.triggered_at <= $${params.length}::timestamptz`);
-    }
-    if (severity && severity !== "ALL") {
-      params.push(severity);
-      conditions.push(`a.severity = $${params.length}`);
-    }
-    if (metric && metric !== "ALL") {
-      params.push(metric);
-      conditions.push(`a.metric = $${params.length}`);
-    }
-
+    const { conditions, params } = buildAlertFilters({ sensorId, from, to, severity, metric }, "a");
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
     const { rows } = await pool.query(
@@ -771,7 +810,7 @@ app.get("/api/alerts", async (req, res) => {
        JOIN sensors s ON s.sensor_id = a.sensor_id
        ${whereSql}
        ORDER BY a.triggered_at ${orderDir}, a.sensor_id ASC
-       LIMIT 300;`,
+       LIMIT 1000;`,
       params
     );
 
@@ -781,9 +820,36 @@ app.get("/api/alerts", async (req, res) => {
   }
 });
 
+app.patch("/api/alerts/ack-all", async (req, res) => {
+  try {
+    const {
+      sensorId = "ALL",
+      from,
+      to,
+      severity = "ALL",
+      metric = "ALL",
+    } = req.body || {};
+    const { conditions, params } = buildAlertFilters({ sensorId, from, to, severity, metric }, "");
+    conditions.push("acknowledged = FALSE");
+    const whereSql = `WHERE ${conditions.join(" AND ")}`;
+
+    const result = await pool.query(
+      `UPDATE alert_events SET acknowledged = TRUE ${whereSql};`,
+      params
+    );
+
+    res.json({ ok: true, updatedCount: result.rowCount || 0 });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.patch("/api/alerts/:id/ack", async (req, res) => {
   try {
     const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ error: "올바른 경보 ID가 아닙니다." });
+    }
     const { rows } = await pool.query(
       `UPDATE alert_events SET acknowledged = TRUE WHERE id = $1 RETURNING *;`,
       [id]
@@ -797,6 +863,25 @@ app.patch("/api/alerts/:id/ack", async (req, res) => {
   }
 });
 
+// 11. Open-Meteo 실시간 기상 수동 동기화 및 상태 조회
+app.get("/api/weather/sync/status", async (_req, res) => {
+  res.json(await getWeatherSyncStatus(pool));
+});
+
+app.post("/api/weather/sync", async (_req, res) => {
+  const maxBackfillDays = Math.min(
+    30,
+    Math.max(1, Number.parseInt(process.env.AUTO_WEATHER_MAX_BACKFILL_DAYS || "7", 10) || 7)
+  );
+  const result = await syncRealtimeWeather({
+    pool,
+    evaluateAlertRules,
+    maxBackfillDays,
+    reason: "manual",
+  });
+  res.status(result.ok === false ? 502 : 200).json(result);
+});
+
 // 에러 핸들러 (Multer 용량/파일유형 오류 등)
 app.use((err, _req, res, _next) => {
   res.status(400).json({ error: err.message || "요청 처리 중 오류가 발생했습니다." });
@@ -804,4 +889,5 @@ app.use((err, _req, res, _next) => {
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`[DB-Graph Backend] Express API 서버 실행 중: http://localhost:${PORT}`);
+  startWeatherAutoSync({ pool, evaluateAlertRules });
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowDownUp, ChevronLeft, ChevronRight, Download, RotateCcw, Search } from "lucide-react";
 import { api, formatKst, getTodayKstDate } from "../api.js";
 
@@ -38,13 +38,19 @@ export default function TableView({ sensors = [], sensorId, from, to, refreshKey
   const [data, setData] = useState({ rows: [], total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const prevGlobalRef = useRef({ sensorId, from, to });
 
-  // 상단 글로벌 도시/기간이 바뀌면 표 필터도 동기화
+  // 상단 글로벌 도시/기간이 바뀌면 표 필터도 동기화 (실제 변경 시에만 갱신)
   useEffect(() => {
+    const prev = prevGlobalRef.current;
+    if (prev.sensorId === sensorId && prev.from === from && prev.to === to) {
+      return;
+    }
+    prevGlobalRef.current = { sensorId, from, to };
     setDraftSensorId(sensorId);
     setDraftFrom(isoToLocalInput(from));
     setDraftTo(isoToLocalInput(to));
-    setApplied((prev) => ({ ...prev, sensorId, from, to }));
+    setApplied((curr) => ({ ...curr, sensorId, from, to }));
     setPage(1);
   }, [sensorId, from, to]);
 

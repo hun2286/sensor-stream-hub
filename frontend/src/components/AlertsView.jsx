@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { AlertTriangle, ArrowDownUp, CheckCircle2, RotateCcw, Search } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { AlertTriangle, ArrowDownUp, CheckCheck, CheckCircle2, RotateCcw, Search } from "lucide-react";
 import { api, formatKst, getTodayKstDate } from "../api.js";
 
 const METRIC_LABELS = {
@@ -21,9 +21,17 @@ function localInputToKstIso(val, isEnd = false) {
   return `${val}:${isEnd ? "59" : "00"}+09:00`;
 }
 
-export default function AlertsView({ sensors = [], sensorId, from, to, refreshKey }) {
+export default function AlertsView({
+  sensors = [],
+  sensorId,
+  from,
+  to,
+  refreshKey,
+  onAlertsChanged,
+}) {
   const [alerts, setAlerts] = useState([]);
   const [sort, setSort] = useState("asc");
+  const [bulkAcking, setBulkAcking] = useState(false);
 
   // 필터 입력 상태 (관측 도시 + 일시 구간 + 유형 + 등급)
   const [draftSensorId, setDraftSensorId] = useState(sensorId);
@@ -42,19 +50,26 @@ export default function AlertsView({ sensors = [], sensorId, from, to, refreshKe
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const prevGlobalRef = useRef({ sensorId, from, to });
 
-  // 상단 글로벌 도시/기간 변경 시 동기화
+  // 상단 글로벌 도시/기간 변경 시 동기화 (실제 변경 시에만 갱신)
   useEffect(() => {
+    const prev = prevGlobalRef.current;
+    if (prev.sensorId === sensorId && prev.from === from && prev.to === to) {
+      return;
+    }
+    prevGlobalRef.current = { sensorId, from, to };
     setDraftSensorId(sensorId);
     setDraftFrom(isoToLocalInput(from));
     setDraftTo(isoToLocalInput(to));
-    setApplied((prev) => ({ ...prev, sensorId, from, to }));
+    setApplied((curr) => ({ ...curr, sensorId, from, to }));
   }, [sensorId, from, to]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError("");
+
     api
       .alerts({
         sensorId: applied.sensorId,
@@ -105,8 +120,35 @@ export default function AlertsView({ sensors = [], sensorId, from, to, refreshKe
       setAlerts((prev) =>
         prev.map((a) => (a.id === id ? { ...a, acknowledged: true } : a))
       );
+      onAlertsChanged?.();
     } catch (err) {
       setError(err.message);
+    }
+  }
+
+  const unackCount = alerts.filter((a) => !a.acknowledged).length;
+
+  async function handleAckAll() {
+    if (unackCount === 0) return;
+    if (!window.confirm(`현재 조회 조건의 미확인 경보 ${unackCount}건을 모두 확인 처리하시겠습니까?`)) {
+      return;
+    }
+    setBulkAcking(true);
+    setError("");
+    try {
+      await api.ackAllAlerts({
+        sensorId: applied.sensorId,
+        from: applied.from,
+        to: applied.to,
+        severity: applied.severity,
+        metric: applied.metric,
+      });
+      setAlerts((prev) => prev.map((a) => ({ ...a, acknowledged: true })));
+      onAlertsChanged?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBulkAcking(false);
     }
   }
 
@@ -118,11 +160,20 @@ export default function AlertsView({ sensors = [], sensorId, from, to, refreshKe
         <div>
           <h3>이상기상 경보 로그 ({alerts.length}건)</h3>
           <span className="muted">
-            폭염 ≥ 33°C · 한파 ≤ -10°C · 호우 ≥ 10mm/h · 강풍 ≥ 10m/s (일별 피크 기준)
+            폭염 ≥ 33°C · 한파 ≤ -10°C · 호우 ≥ 10mm/h · 강풍 ≥ 10m/s (일별 피크 및 실시간 감지)
           </span>
         </div>
 
         <div className="toolbar-actions">
+          <button
+            className="btn-secondary btn-ack-all"
+            onClick={handleAckAll}
+            disabled={unackCount === 0 || bulkAcking}
+          >
+            <CheckCheck size={14} />{" "}
+            {bulkAcking ? "처리 중..." : `선택 조건 일괄 확인 (${unackCount}건)`}
+          </button>
+
           <button
             className="btn-secondary"
             onClick={() => setSort((s) => (s === "asc" ? "desc" : "asc"))}

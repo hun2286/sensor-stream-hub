@@ -1,9 +1,15 @@
 import React, { useEffect, useRef } from "react";
 import * as echarts from "echarts";
 
-export default function EChartBox({ option, height = 340, resetSignal = 0 }) {
+export default function EChartBox({
+  option,
+  height = 340,
+  resetSignal = 0,
+  scopeKey = "",
+}) {
   const containerRef = useRef(null);
   const chartRef = useRef(null);
+  const prevScopeRef = useRef(scopeKey);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -25,9 +31,51 @@ export default function EChartBox({ option, height = 340, resetSignal = 0 }) {
   }, []);
 
   useEffect(() => {
-    if (!chartRef.current || !option) return;
-    chartRef.current.setOption(option, { notMerge: true, lazyUpdate: true });
-  }, [option]);
+    const instance = chartRef.current;
+    if (!instance || !option) return;
+
+    const sameScope = prevScopeRef.current === scopeKey;
+    prevScopeRef.current = scopeKey;
+
+    let nextOption = option;
+    if (sameScope) {
+      const current = instance.getOption();
+      const curZoom = current?.dataZoom?.[0];
+      const curLegend = current?.legend?.[0];
+      const shouldKeepZoom =
+        curZoom &&
+        typeof curZoom.start === "number" &&
+        typeof curZoom.end === "number" &&
+        (curZoom.start > 0 || curZoom.end < 100);
+      const shouldKeepLegend =
+        curLegend?.selected && Object.keys(curLegend.selected).length > 0 && option.legend;
+
+      if (shouldKeepZoom || shouldKeepLegend) {
+        nextOption = {
+          ...option,
+          ...(shouldKeepZoom && Array.isArray(option.dataZoom)
+            ? {
+                dataZoom: option.dataZoom.map((dz) => ({
+                  ...dz,
+                  start: curZoom.start,
+                  end: curZoom.end,
+                })),
+              }
+            : {}),
+          ...(shouldKeepLegend
+            ? {
+                legend: {
+                  ...option.legend,
+                  selected: curLegend.selected,
+                },
+              }
+            : {}),
+        };
+      }
+    }
+
+    instance.setOption(nextOption, { notMerge: true, lazyUpdate: true });
+  }, [option, scopeKey]);
 
   useEffect(() => {
     if (!chartRef.current || resetSignal === 0) return;
